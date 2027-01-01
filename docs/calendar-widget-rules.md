@@ -367,8 +367,9 @@ an all-day entry for yesterday ends at today's midnight and is still yesterday's
 
 ## 4a. Single Column
 
-The editor's **Single Column** control defaults to **Automatic** (`single_column: auto`,
-also the meaning of an absent key). It changes the presentation rather than the footprint:
+The editor's **Single Column** control defaults to **Off** (`single_column: false`, also the
+meaning of an absent key), so existing dashboards keep their layout. Upstream defaults to
+**Automatic** (`single_column: auto`). The option changes the presentation rather than the footprint:
 Home Assistant still owns the box, and Scale still scales the whole widget. **Always on**
 (`true`) forces one column at any size; **Off** (`false`) retains the usual width-based
 layout even in a large square. Existing explicit booleans keep their meaning through edits.

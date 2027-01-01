@@ -61,6 +61,9 @@ export type LayoutMode = 'small' | 'medium' | 'single'
  * A large panel needs room in both directions, and a height at least four fifths of
  * its width. Height alone switched a long band too early; width alone switched the
  * default wide widget. Reusing core's threshold also keeps a small square small.
+ *
+ * Only asked of a card set to `auto`: in this fork an absent key means two columns, so
+ * dashboards made before the option existed keep their layout.
  */
 const SINGLE_MIN_HEIGHT_RATIO = 0.8
 
@@ -73,14 +76,14 @@ export const modeFor = (
   const width = box.width / scale
   const height = box.height / scale
   if (
-    singleColumn !== false &&
+    singleColumn === 'auto' &&
     width >= LAYOUT_THRESHOLD &&
     height >= Math.max(LAYOUT_THRESHOLD, width * SINGLE_MIN_HEIGHT_RATIO)
   ) {
     return 'single'
   }
   // Core's `large` is a taller `medium` here: the height half of that question is the one
-  // answered above, and a card that opted out of Single Column keeps its two columns.
+  // answered above, and a card without Single Column keeps its two columns.
   return layoutFromBox(box.width, box.height, scale) === 'small' ? 'small' : 'medium'
 }
 

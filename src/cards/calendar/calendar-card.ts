@@ -36,7 +36,7 @@ import { TodoFeed, remindersEnabled, todoListsFor } from './todo-source'
 export const CALENDAR_CARD_TAG = 'cupertino-plus-calendar'
 
 export interface CalendarCardConfig extends CupertinoCardConfig {
-  /** Auto follows the measured box; booleans explicitly keep or disable one column. */
+  /** Auto follows the measured box; true forces one column. Absent means false. */
   single_column?: boolean | 'auto'
   /** Calendar entities to show. Empty/absent means "every calendar", decided at render. */
   entities?: string[]

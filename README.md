@@ -74,7 +74,7 @@ show_reminders: true # optional; false leaves your to-do lists out entirely
 todo_entities: # optional; leave it out for every to-do list
   - todo.chores
 time_format: system # optional; system | 12 | 24
-single_column: auto # optional; auto | true (always on) | false (off)
+single_column: false # optional; false (off) | auto | true (always on)
 day_offset: 0 # optional; 1 is tomorrow, -1 is yesterday
 days_to_show: 14 # optional; 1 pins the card to that one day
 blocklist: 'lunch, school run' # optional; hide matching titles in this card only
@@ -90,7 +90,7 @@ Every decision it makes is written down in
 | `show_reminders` | `true`           | Whether reminders are drawn. `false` reads no to-do list at all.     |
 | `todo_entities`  | every to-do list | Which `todo.*` entities to read. Omit it rather than empty.          |
 | `time_format`    | `system`         | `system` follows your profile; `12` or `24` overrides it.            |
-| `single_column`  | `auto`           | Automatic for a large square; `true` forces it, `false` disables it. |
+| `single_column`  | `false`          | `auto` uses one column in a large square; `true` always does.        |
 | `day_offset`     | `0`              | Which day the card starts on, counted from today. −31 to 31.         |
 | `days_to_show`   | `14`             | How many days it covers, counting the first. 1 to 31.                |
 | `blocklist`      | empty            | Comma-separated title fragments to hide, ignoring case.              |

@@ -228,7 +228,7 @@ class CupertinoCalendarCardEditor extends CupertinoCardEditor<CalendarCardConfig
     return {
       time_format: 'system',
       show_reminders: true,
-      single_column: 'auto',
+      single_column: false,
       day_offset: offsetDays,
       days_to_show: spanDays,
       container: PANEL_DEFAULT_CONTAINER,
@@ -265,7 +265,7 @@ class CupertinoCalendarCardEditor extends CupertinoCardEditor<CalendarCardConfig
     return {
       ...super.toForm(config),
       single_column:
-        config.single_column === true ? 'on' : config.single_column === false ? 'off' : 'auto',
+        config.single_column === true ? 'on' : config.single_column === 'auto' ? 'auto' : 'off',
     }
   }
 
@@ -279,7 +279,7 @@ class CupertinoCalendarCardEditor extends CupertinoCardEditor<CalendarCardConfig
       {
         ...data,
         single_column:
-          data.single_column === 'on' ? true : data.single_column === 'off' ? false : 'auto',
+          data.single_column === 'on' ? true : data.single_column === 'auto' ? 'auto' : false,
       },
       fields,
     )

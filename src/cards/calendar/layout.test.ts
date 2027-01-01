@@ -766,13 +766,13 @@ describe('geometry', () => {
 
 describe('automatic single column', () => {
   it('uses one column for a large square and keeps small squares and wide bands unchanged', () => {
-    expect(modeFor({ width: 500, height: 504 })).toBe('single')
+    expect(modeFor({ width: 500, height: 504 }, 1, 'auto')).toBe('single')
     expect(modeFor({ width: 500, height: 440 }, 1, 'auto')).toBe('single')
-    expect(modeFor({ width: 246, height: 248 })).toBe('small')
-    expect(modeFor({ width: 246, height: 504 })).toBe('small')
-    expect(modeFor({ width: 500, height: 248 })).toBe('medium')
-    expect(modeFor({ width: 500, height: 376 })).toBe('medium')
-    expect(modeFor({ width: 800, height: 400 })).toBe('medium')
+    expect(modeFor({ width: 246, height: 248 }, 1, 'auto')).toBe('small')
+    expect(modeFor({ width: 246, height: 504 }, 1, 'auto')).toBe('small')
+    expect(modeFor({ width: 500, height: 248 }, 1, 'auto')).toBe('medium')
+    expect(modeFor({ width: 500, height: 376 }, 1, 'auto')).toBe('medium')
+    expect(modeFor({ width: 800, height: 400 }, 1, 'auto')).toBe('medium')
   })
 
   it('changes at the size and proportion boundaries with both dimensions scaled', () => {
@@ -781,12 +781,18 @@ describe('automatic single column', () => {
         width: width * scale,
         height: height * scale,
       })
-      expect(modeFor(box(340, 340), scale)).toBe('single')
-      expect(modeFor(box(340, 339), scale)).toBe('medium')
-      expect(modeFor(box(339, 500), scale)).toBe('small')
-      expect(modeFor(box(500, 400), scale)).toBe('single')
-      expect(modeFor(box(500, 399), scale)).toBe('medium')
+      expect(modeFor(box(340, 340), scale, 'auto')).toBe('single')
+      expect(modeFor(box(340, 339), scale, 'auto')).toBe('medium')
+      expect(modeFor(box(339, 500), scale, 'auto')).toBe('small')
+      expect(modeFor(box(500, 400), scale, 'auto')).toBe('single')
+      expect(modeFor(box(500, 399), scale, 'auto')).toBe('medium')
     }
+  })
+
+  it('keeps two columns in a large square when the option is absent', () => {
+    expect(modeFor({ width: 500, height: 504 })).toBe('medium')
+    expect(modeFor({ width: 340, height: 340 })).toBe('medium')
+    expect(modeFor({ width: 246, height: 248 })).toBe('small')
   })
 
   it('honours an explicit choice in either direction at every footprint', () => {

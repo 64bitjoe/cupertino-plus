@@ -435,7 +435,7 @@ time format and time zone and has a transparent background by default. Set
 `show_background: true` to draw the card background or `show_date: false` to hide the date.
 Choose a weather entity to display the current condition as an icon, with the temperature
 when available. Add up to four complications below the time using the same settings as
-**Cupertino Complications**. On the clock, their default appearance is monochrome.
+**Cupertino Gauge Grid**. On the clock, their default appearance is monochrome.
 Under **Advanced**, use **Time font** to choose System default, Rounded, Avenir Next, DIN Alternate, Futura
 or Monospace. You can also set a local family name in YAML. If that font is missing on a
 device, the clock uses its system font. **Tracking** sets the spacing in thousandths of an
@@ -453,14 +453,14 @@ entities:
     sun_event: sunset
 ```
 
-### Cupertino Complications
+### Cupertino Gauge Grid
 
-Add **Cupertino Complications** in the card picker to display several readings in one card. Set
+Add **Cupertino Gauge Grid** in the card picker to display several readings in one card. Set
 the footprint in the **Layout** tab and use **Scale** to adjust the contents. Each row
 can follow its entity's profile or use a ring, dial or disc of its own.
 
 ```yaml
-type: custom:cupertino-plus-complications
+type: custom:cupertino-plus-gauge-grid
 entities:
   - entity: sensor.earbuds_battery
     charging_entity: binary_sensor.earbuds_charging
@@ -544,7 +544,7 @@ The thirteen types, if you do want to paste config:
 | Reminders     | `custom:cupertino-plus-reminders`     | one to-do list                                |
 | Controls      | `custom:cupertino-plus-controls`      | nothing — it recommends devices               |
 | Clock         | `custom:cupertino-plus-clock`         | nothing; weather and readings are optional    |
-| Complications | `custom:cupertino-plus-complications` | entities to read together                     |
+| Gauge Grid    | `custom:cupertino-plus-gauge-grid`    | entities to read together                     |
 | Badge         | `custom:cupertino-plus-badge`         | an entity or a template, as a view badge      |
 
 Every card also takes `scale`, a percentage of the size it was designed at, for dashboards

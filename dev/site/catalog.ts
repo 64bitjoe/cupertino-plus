@@ -1073,7 +1073,7 @@ const controls: Widget = {
 
 const complications: Widget = {
   id: 'complications',
-  name: 'Complications',
+  name: 'Gauge Grid',
   tagline: 'Read different sensors together.',
   icon: mdiGauge,
   tag: COMPLICATIONS_CARD_TAG,

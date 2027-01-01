@@ -33,7 +33,7 @@ const PICKER_STATES = [
 ]
 const PICKER_ROWS = PICKER_STATES.map(state => ({ entity: state.entity_id }))
 
-export const COMPLICATIONS_CARD_TAG = 'cupertino-plus-complications'
+export const COMPLICATIONS_CARD_TAG = 'cupertino-plus-gauge-grid'
 
 class CupertinoComplicationsCard extends CupertinoComplicationCardBase<ComplicationsCardConfig> {
   static override styles = [

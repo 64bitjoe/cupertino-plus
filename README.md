@@ -84,17 +84,17 @@ scale: 100 # optional; 80–130, percent
 Every decision it makes is written down in
 [`docs/calendar-widget-rules.md`](docs/calendar-widget-rules.md).
 
-| Option           | Default          | Meaning                                                              |
-| ---------------- | ---------------- | -------------------------------------------------------------------- |
-| `entities`       | every calendar   | Which `calendar.*` entities to draw. Omit it rather than empty.      |
-| `show_reminders` | `true`           | Whether reminders are drawn. `false` reads no to-do list at all.     |
-| `todo_entities`  | every to-do list | Which `todo.*` entities to read. Omit it rather than empty.          |
-| `time_format`    | `system`         | `system` follows your profile; `12` or `24` overrides it.            |
-| `single_column`  | `false`          | `auto` uses one column in a large square; `true` always does.        |
-| `day_offset`     | `0`              | Which day the card starts on, counted from today. −31 to 31.         |
-| `days_to_show`   | `14`             | How many days it covers, counting the first. 1 to 31.                |
-| `blocklist`      | empty            | Comma-separated title fragments to hide, ignoring case.              |
-| `scale`          | `100`            | Percent. Draws the whole widget larger or smaller. 80–130.           |
+| Option           | Default          | Meaning                                                          |
+| ---------------- | ---------------- | ---------------------------------------------------------------- |
+| `entities`       | every calendar   | Which `calendar.*` entities to draw. Omit it rather than empty.  |
+| `show_reminders` | `true`           | Whether reminders are drawn. `false` reads no to-do list at all. |
+| `todo_entities`  | every to-do list | Which `todo.*` entities to read. Omit it rather than empty.      |
+| `time_format`    | `system`         | `system` follows your profile; `12` or `24` overrides it.        |
+| `single_column`  | `false`          | `auto` uses one column in a large square; `true` always does.    |
+| `day_offset`     | `0`              | Which day the card starts on, counted from today. −31 to 31.     |
+| `days_to_show`   | `14`             | How many days it covers, counting the first. 1 to 31.            |
+| `blocklist`      | empty            | Comma-separated title fragments to hide, ignoring case.          |
+| `scale`          | `100`            | Percent. Draws the whole widget larger or smaller. 80–130.       |
 
 `12`, `24`, `scale`, `day_offset` and `days_to_show` are read whether or not you quote them.
 

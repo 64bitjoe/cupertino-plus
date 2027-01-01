@@ -140,6 +140,14 @@ Not to be confused with `window.customCards[].preview`, which is a different fla
 similar name: that one really is picker-only, and asks the picker to render a live card
 instead of a grey tile.
 
+The card-type picker has no preview property of its own on the card. In the shipped
+frontend, `hui-card-picker` inserts the custom element directly under its `.preview` div
+and forwards the same stub config when the tile is selected. The cards check this shadow
+root and parent to draw sample data without putting sample entities in the stub. The
+chosen card is rendered in a different root by the editor. This depends on the picker's
+markup, so check the bundle for `_cardPicked` and `class="preview` if a frontend update
+brings the empty states back.
+
 ## Calendar data (VERIFIED: contradicts most tutorials)
 
 HA's own frontend does **not** use the REST endpoint `/api/calendars/<entity>?start=&end=`
@@ -261,6 +269,39 @@ def _event_dict_factory(obj):          # note: value.isoformat(), NOT as_local
   `+00:00`. So a card must not assume the offset matches `hass.config.time_zone`.
   Naive datetimes cannot occur (`CALENDAR_EVENT_SCHEMA` rejects them).
 
+### A subscription does NOT outlive its entity
+
+Read in core's `dev` branch on 2026-09-12 rather than in the image, which was not running;
+worth re-checking against the next image pulled.
+
+- `CalendarEntity.async_will_remove_from_hass` unsubscribes the state alarms and cancels the
+  listener debouncer, and that is all it does. The `(start, end, listener)` tuples stay on the
+  entity object being discarded, the connection keeps the handle, and no frame is sent. A
+  config entry **reload** removes that object and adds a new one whose `_event_listeners` is
+  `None`, so a subscription opened before the reload never pushes again, and nothing on the
+  socket tells a client so.
+- `todo` is the same and plainer: `TodoListEntity` has `async_subscribe_updates` and no
+  removal hook at all.
+- What a card does see is the state. `Entity.__async_remove_impl` calls
+  `registry_entry.write_unavailable_state(hass)` (`unavailable`, with `restored: true`) for an
+  entity whose registry entry exists and is not disabled, and `hass.states.async_remove` for
+  anything else; the new entity then writes its real state. So a reload reads as
+  `unavailable` and back, or for a YAML entity with no unique id as gone and back.
+- Subscribing in between is refused: `get_entity` finds nothing, which is `not_found` for a
+  calendar and `invalid_entity_id` for a list. The cue to resubscribe is the state coming
+  back, not the state going.
+- The re-push after a write goes through a `Debouncer` with `immediate=True` and
+  `EVENT_LISTENER_DEBOUNCE_COOLDOWN = 1.0`, scheduled from `_async_write_ha_state` on every
+  write whether or not the state changed, and each run is a fresh `async_get_events` over the
+  whole window. Most pushes are therefore the previous one again. `todo` pushes on every
+  write too, straight from `_async_write_ha_state`, with no debounce.
+
+The card's answer, in `CalendarFeed` and `TodoFeed`: an unavailable entity has its
+subscription closed and its rows kept, a returning one is subscribed afresh and its rows
+swapped when that subscription pushes, an absent one takes its rows with it, and a push
+identical to the last is dropped before it is mapped. Discovery keeps `unavailable` entities
+for the same reason, which is the one place it departs from the helper below.
+
 ### Per-calendar colour is NOT on `hass.entities`
 
 `hass.entities` is the DISPLAY registry, decoded in `connection-mixin.ts` from
@@ -338,10 +379,13 @@ never defined by the shipped theme, so`getGraphColorByIndex` always falls throug
 }
 ```
 
-Exactly the zero-config default we want: enumerate `calendar.*`, skip unavailable and
+The zero-config default we want, less one predicate: enumerate `calendar.*`, skip
 registry-hidden entities, honour the user's per-calendar colour from the entity registry,
-else assign from a palette by index. Also confirms `hass.entities` (entity registry) is
-available to custom cards.
+else assign from a palette by index. The helper also skips `unavailable`, and
+`discoverCalendars` does not, for the reason under "A subscription does NOT outlive its
+entity" above: that state is what a reload looks like, and skipping it took the calendar's
+rows off the card for the length of the reload. Also confirms `hass.entities` (entity
+registry) is available to custom cards.
 
 ## To-do data (VERIFIED: it is NOT the calendar's protocol twice)
 
@@ -406,9 +450,83 @@ than an error frame on a live subscription.
 Also there, and not used: `todo/item/list` (a one-shot with `_api_items_factory`, so no
 nulls), `todo/item/move`, and the `todo.get_items` service with `SupportsResponse.ONLY`.
 
-**A to-do list has no colour.** There is no `options.todo` in the entity registry and no
-colour anywhere in the to-do panel (grepped both). `options.calendar.color` has no
-counterpart, so a palette is the whole answer rather than a fallback.
+**A to-do list has no colour of Home Assistant's own, and is not getting one.** There is no
+`options.todo` in the entity registry and no colour anywhere in the to-do panel (grepped
+both). The picker in the entity settings dialog is gated on the domain, still in the current
+`main` and not only in the image:
+
+```ts
+// frontend, src/panels/config/entities/entity-registry-settings-editor.ts:766, :1313
+domain === "calendar" ? html`<ha-color-picker … .value=${this._calendarColor} …>` : nothing
+if (domain === "calendar") { params.options_domain = domain; … }
+```
+
+`CalendarEntityOptions` is the only options type in `src/data/entity/entity_registry.ts`
+carrying a colour, and `src/data/calendar.ts:129` (`getCalendars`) is its only consumer.
+Nothing is in flight either: searched `core`, `frontend`, `architecture` and
+`feature-requests`, and the 2026.8 release notes. The only open to-do proposal is
+`architecture#1349` (a `priority` field on `TodoItem`), which never mentions colour.
+For scale, the calendar's own colour took from `architecture#883` in March 2023 to shipping
+in January 2026.
+
+**So the library keeps its own, in the same field under its own namespace**, which is
+`options.cupertino_widgets.color` and is what `src/core/entity-color.ts` reads and writes.
+Three things make that a supported place to put it rather than a squat:
+
+1. **The namespace is not validated.** `websocket_update_entity` hands `msg["options_domain"]`
+   straight to the registry with nothing compared against the entity's own domain, and
+   `async_update_entity_options` stores it with no whitelist:
+
+   ```python
+   # components/config/entity_registry.py:277-281
+   if "options_domain" in msg:
+       entity_entry = registry.async_update_entity_options(
+           entity_id, msg["options_domain"], msg["options"]
+       )
+
+   # helpers/entity_registry.py:1995-2008
+   def async_update_entity_options(self, entity_id, domain, options):
+       new_options = {k: v for k, v in old.options.items() if k != domain}
+       if options is not None:
+           new_options[domain] = options
+   ```
+
+   Namespaces that are not entity domains are already in the wild: a stock dev instance
+   carries `conversation`, `sensor` and `sensor.private` keys in `core.entity_registry`.
+
+2. **A write replaces the namespace and `None` removes it.** Read the whole namespace,
+   change one key, send it back. `options: null` drops it entirely, which is what unsetting a
+   colour should leave behind. Note `options_domain` and `options` are `vol.Inclusive`, so
+   they travel together.
+
+3. **Neither side clobbers the other.** Home Assistant's settings dialog sends one
+   `options_domain` per save (`entity-registry-settings-editor.ts:1316` reads
+   `this.entry.options?.calendar || {}` first), and the registry only replaces the named key.
+
+**The write needs admin and that costs nothing here.** `config/entity_registry/update` is
+`@require_admin` (`components/config/entity_registry.py:149`), and so is
+`lovelace/config/save` (`components/lovelace/websocket.py:149`), so anybody who can save a
+card config can write the registry. `config/entity_registry/get_entries`, the read, is not
+gated at all.
+
+**An options write fires `entity_registry_updated`.** `_async_update_entity` ends at
+`hass.bus.async_fire_internal(EVENT_ENTITY_REGISTRY_UPDATED, data)`
+(`helpers/entity_registry.py:1895`) with `{ action, entity_id, changes }`, and it reaches a
+card over `subscribe_events`, which is what the frontend's own registry collection uses
+(`subscribeEntityRegistryUpdates` in `src/data/entity/entity_registry.ts:307`). That is the
+subscription behind a colour changing in one card's editor and landing in another card
+without a reload.
+
+**Labels were the other candidate and are the wrong tool.** A label is the only other native
+per-entity colour: `LabelEntry.color` is validated as
+`vol.Any(cv.color_hex, vol.In(SUPPORTED_LABEL_THEME_COLORS), None)`, the same format as a
+calendar's, and `hass.entities[id].labels` reaches a card for free (`("lb", "labels", True)`
+in `DISPLAY_DICT_OPTIONAL`, mapped as `labels: a.lb` when the display registry is decoded).
+Three things rule it out: a label has no hidden flag of any kind, so one carrying a colour
+shows up in `/config/labels` and in every label picker; `label_id` is a valid service-call
+target, so a stray label on a to-do list is a hazard rather than clutter; and labels are
+unique by normalised name, so a colour per list would mean creating, reassigning and
+garbage-collecting registry entries for what is one string.
 
 **`TodoListEntityFeature` is about writing, not about content.**
 `SET_DUE_DATE_ON_ITEM = 16` / `SET_DUE_DATETIME_ON_ITEM = 32` say the list accepts a due
@@ -419,6 +537,159 @@ One store-level detail, because it looks like the calendar's exclusive-end trap:
 `local_todo` keeps a date-only due a day forward (rfc5545 due dates are exclusive) and
 shifts it back on the way out: `if (due := item.due) and not isinstance(due, datetime):
 due -= timedelta(days=1)`. The date on the wire is the day the item is due, inclusive.
+
+### Writing: `todo.update_item` (the first thing in this library to write anything)
+
+Everything above is the read path. The service that ticks an item off is the other half, and
+it was read out of the same image: core 2026.7.4, frontend 20260624.6.
+
+```python
+# components/todo/__init__.py:147-171
+component.async_register_entity_service(
+    "update_item",
+    cv.make_entity_service_schema({
+        vol.Required("item"): vol.All(cv.string, vol.Length(min=1)),
+        vol.Optional("rename"): vol.All(cv.string, vol.Length(min=1)),
+        vol.Optional("status"): vol.In({
+            TodoItemStatus.NEEDS_ACTION,
+            TodoItemStatus.COMPLETED,
+        }),
+        # ... due_date / due_datetime / description
+    }),
+    _async_update_todo_item,
+    required_features=[TodoListEntityFeature.UPDATE_TODO_ITEM],
+)
+```
+
+**`item` is a uid OR a summary.** Both are matched, in one pass, first hit wins:
+
+```python
+# components/todo/__init__.py:447-454
+def _find_by_uid_or_summary(value: str, items: list[TodoItem] | None) -> TodoItem | None:
+    for item in items or ():
+        if value in (item.uid, item.summary):
+            return item
+    return None
+```
+
+So a card may address an item by whichever of the two it has. Nothing matching is a
+`ServiceValidationError` with translation key `item_not_found`, and two items with the same
+summary on a list that keeps no uids are indistinguishable: the service updates the first.
+
+**It is a partial update, server-side.** The handler starts from the item it found and
+overwrites only what the call carried:
+
+```python
+# components/todo/__init__.py:486-501
+update = dataclasses.asdict(found)
+if summary := call.data.get("rename"):
+    update["summary"] = summary
+if status := call.data.get("status"):
+    update["status"] = status
+# due_date / due_datetime / description only when the key is in call.data
+await entity.async_update_todo_item(item=TodoItem(**update))
+```
+
+Sending `item` and `status` alone therefore preserves the due date and the description. That
+matters for a card that does not read them: Home Assistant's own to-do card re-sends the
+summary, the due date and the description together, which is safe only because it read all
+three first. Re-sending a field a card never read is how a card corrupts one.
+
+**The feature flags.** `TodoListEntityFeature` is an `IntFlag`, so `supported_features` is a
+sum and a card asks with `&`:
+
+```python
+# components/todo/const.py:35-44
+CREATE_TODO_ITEM = 1
+DELETE_TODO_ITEM = 2
+UPDATE_TODO_ITEM = 4
+MOVE_TODO_ITEM = 8
+SET_DUE_DATE_ON_ITEM = 16
+SET_DUE_DATETIME_ON_ITEM = 32
+SET_DESCRIPTION_ON_ITEM = 64
+```
+
+`local_todo` advertises 127, `shopping_list` 15. Home Assistant's own card does not offer a
+control it cannot use, and gates it on exactly the one flag:
+
+```js
+// frontend, hui-todo-list-card
+.checkboxDisabled=${!this._todoListSupportsFeature(TodoListEntityFeature.UPDATE_TODO_ITEM)}
+```
+
+Calling anyway never reaches the entity: `required_features` is checked in the service
+plumbing and raises `ServiceNotSupported` (helpers/service.py:787-796).
+
+**`hass.callService` takes six arguments, not four.** The signature on the `hass` object a
+card is handed is `(domain, service, serviceData, target, notifyOnError = true,
+returnResponse = false)`. On failure it fires a `hass-notification` toast with
+`duration: 1e4` and then re-throws, so a failed call costs the user a ten-second red banner
+and costs the card a rejected promise, and both have to be planned for. Our own
+`src/core/types/ha.ts` declares only the first four parameters, which means
+`notifyOnError: false` is not reachable from a card in this library today. Widening the
+declaration is a one-line change; nothing has needed it, and a card that suppressed the
+toast would have to show the failure itself.
+
+**The push lands before the call resolves, and that is what shapes an undo.** `local_todo`
+writes state from inside the blocking service call:
+
+```python
+# components/local_todo/todo.py:174-181
+async def async_update_todo_item(self, item: TodoItem) -> None:
+    ...
+    await self.async_update_ha_state(force_refresh=True)
+```
+
+```python
+# components/todo/__init__.py:313-318
+def _async_write_ha_state(self) -> None:
+    super()._async_write_ha_state()
+    self.async_update_listeners()
+```
+
+`async_update_listeners()` is what feeds `todo/item/subscribe`, so the snapshot already
+saying `completed` is queued on the socket before the result frame the `callService` promise
+is waiting for. This is read off the ordering of those two calls on one connection rather
+than observed with a capture, and it is enough to settle the design question: a card cannot
+wait five seconds and then call, because the list has already told it the item is done.
+Anything it wants to show for those five seconds it holds itself, against a snapshot that
+has moved on. `src/cards/reminders/completion.ts` is that hold.
+
+**Home Assistant's own to-do card has no optimistic state and no delay.** `.selected` is
+bound to the pushed items, `_completeItem` awaits the call and does nothing else, and
+completed items render in a section of their own under a divider that a `hide_completed`
+config key suppresses. So a ticked row leaves the list the moment the push arrives. Worth
+knowing as the behaviour a user arriving from that card has been trained on.
+
+**There is no recurrence field of any kind.** `TodoItem` is exactly `summary`, `uid`,
+`status`, `due`, `description`, `completed`. Grepping `components/todo/` and
+`components/local_todo/` for `rrule|recurrence|repeat` returns nothing, and the frontend's
+to-do card, panel and item-dialog chunks contain zero occurrences (`rrule` appears only on
+the `CalendarEvent` mapper). The phone's reminders widget draws a repeat glyph on recurring
+items; there is nothing on this wire to draw one from, so that is a difference no card here
+can close.
+
+**The state is a count, and the attributes carry no items.**
+
+```python
+# components/todo/__init__.py:243-250
+@property
+def state(self) -> int | None:
+    if (items := self.todo_items) is None:
+        return None
+    return sum(item.status == TodoItemStatus.NEEDS_ACTION for item in items)
+```
+
+`_stringify_state` (helpers/entity.py:1063-1076) turns that into `"3"`, `"0"`, `"unknown"`
+or `"unavailable"`. An item whose `status` is null is counted by nothing, which is one
+reason a card that draws the items may want to count them itself rather than read the state.
+
+A to-do entity carries no item data at all: `TodoListEntity` defines no `state_attributes`,
+no `capability_attributes` and no `extra_state_attributes`, and none of core's twelve to-do
+platforms adds any. `friendly_name` and `supported_features` are there; `icon` is there only
+when somebody set one, because the `mdi:clipboard-list` a list is drawn with comes out of
+the domain's `icons.json` and is resolved frontend-side. The subscription is not an
+optimisation over reading attributes, it is the only route to the items.
 
 ## Visual editors (VERIFIED, and the received wisdom here is stale)
 
@@ -578,12 +849,19 @@ and the form's data gains one key per panel rather than one per field. `flatten:
 out, which is what Home Assistant's own badge and heading-entity editors do: they group
 `name`/`icon`/`color` under a **Content** panel that still writes flat config keys.
 
-Worth knowing and, in the end, not what the battery card uses. Its device list was built on
-named `expandable` nodes first, one per configured device, with a multiple entity picker above
-them for adding and reordering, and the thing that sank it is that **nothing in `ha-form` can
-hang a drag handle or a delete button off a panel**. The panels could describe the devices but
-could never _be_ the list, so the list stayed a separate picker and one device sat in two
-controls. See `cards/battery/device-list-editor.ts`, which owns its panels instead.
+The flattened half is what the calendar card's **Advanced** section is: two rows behind a
+disclosure triangle that still write `day_offset` and `days_to_show` at the top level of the
+config. `core/card-editor.ts` therefore walks the schema rather than mapping it, in both
+directions (`fieldNames` and `formData`), since a group node carries rows instead of a
+selector and a value.
+
+It is **not** what the battery card uses, and that is worth recording too. Its device list
+was built on named `expandable` nodes first, one per configured device, with a multiple
+entity picker above them for adding and reordering, and the thing that sank it is that
+**nothing in `ha-form` can hang a drag handle or a delete button off a panel**. The panels
+could describe the devices but could never _be_ the list, so the list stayed a separate
+picker and one device sat in two controls. See `cards/battery/device-list-editor.ts`, which
+owns its panels instead.
 
 `ha-form-expandable` itself takes `title`, `icon`, `iconPath`, `expanded` and `headingLevel`,
 renders `schema.title || computeLabel(schema)` as the summary, and hands `computeLabel` /
@@ -1365,3 +1643,61 @@ Two consequences, both of which this library handles rather than discovers later
 `'null'` is not a falsy word in any obvious list, so a `null` result is normalised to _absent_
 before it reaches a card; and a truthiness test has to accept the lower-case `'false'` that
 `String(false)` produces as well as the `'False'` a `| string` filter would give.
+
+## Cupertino Controls
+
+The Controls card renders the native `ha-state-icon` with `hass` and `stateObj`, and uses
+`hass.formatEntityState` for translated state text. Tile names can come from
+`hass.entities`. An entity's `area_id` takes precedence over the area of its device in
+`hass.devices`, and `hass.areas` gives the display name.
+
+The light, fan and switch colours follow the native fallbacks. A device-class state
+variable comes first, followed by domain state, domain activity and global activity.
+Unavailable has its own variable. An active RGB lamp follows the native tile's contrast
+adjustment before the theme fallback. The bridge lives in `src/theme/tokens.ts`.
+[Native tile colour selection](https://github.com/home-assistant/frontend/blob/dev/src/panels/lovelace/cards/hui-tile-card.ts)
+[Home Assistant's state colour resolver](https://github.com/home-assistant/frontend/blob/dev/src/common/entity/state_color.ts)
+
+The card checks `hass.services[domain].toggle` before sending `{ entity_id }` as the
+service target. It sends a composed `hass-more-info` event with `detail.entityId` for the
+standard dialog. Both paths were exercised against the dev container's demo integration.
+
+## Controls recommendations
+
+In HA 2026.7.4, the frontend's `common-controls-section-strategy` (chunk `4604`)
+calls `usage_prediction/common_control` after checking that the integration is loaded.
+Core registers the command in `components/usage_prediction/__init__.py` and calculates
+predictions from recorder events for the connected user. Home Assistant documents
+[Usage Prediction](https://www.home-assistant.io/integrations/usage_prediction/) as an
+internal integration. The card instead uses the frontend's states and registries, so it
+can suggest controls immediately on a fresh installation.
+
+Core's `config/entity_registry/list_for_display` omits entries with `disabled_by`
+set. The frontend exposes the remaining display entries on `hass.entities`, including
+`hidden`, `entity_category` and `area_id`. An entity's area overrides its device's area.
+
+## Complication sources
+
+In Home Assistant Core 2026.7.4, `weather/subscribe_forecast` takes `entity_id` and
+`forecast_type: daily`. The daily feature bit is 1. Events contain `type` and
+`forecast`, where the list can be null. Core sends an initial update after confirming
+the subscription. The daily entries have an ISO `datetime` and temperatures converted
+to the weather entity's display unit. The card reads `temperature` and `templow` from
+these entries, and `temperature` and `temperature_unit` from the current entity. The
+forecast's day is evaluated in `hass.config.time_zone`. [WebSocket implementation][complication-ws]
+and [weather entity implementation][complication-weather].
+
+The Sun integration exposes the next rising and setting times as UTC timestamps. The
+card accepts `next_rising` and `next_setting` from `sun.sun`, or the state of a timestamp
+sensor, and applies the viewer's time and time-zone preferences. Auto on a Sun entity
+shows the next horizon event and keeps that event and its icon for 15 minutes after it
+passes. Core advances the corresponding timestamp when the event occurs, so an open
+card remembers the previous schedule. A card opened during the grace period uses the
+horizon state's `last_changed` as a fallback, which can differ from the scheduled
+event time. Explicit Sunrise and Sunset settings keep showing the next occurrence of
+the chosen event. [Sun integration][complication-sun] and [Sun entity implementation][complication-sun-entity].
+
+[complication-ws]: https://github.com/home-assistant/core/blob/2026.7.4/homeassistant/components/weather/websocket_api.py
+[complication-weather]: https://github.com/home-assistant/core/blob/2026.7.4/homeassistant/components/weather/__init__.py
+[complication-sun]: https://www.home-assistant.io/integrations/sun/#sensors
+[complication-sun-entity]: https://github.com/home-assistant/core/blob/dev/homeassistant/components/sun/entity.py

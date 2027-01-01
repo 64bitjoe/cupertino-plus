@@ -34,9 +34,23 @@ const isBlank = (value: unknown): boolean =>
  */
 const isMultiple = (selector: Selector): boolean => {
   if ('entity' in selector) return selector.entity.multiple === true
+  if ('area' in selector) return selector.area.multiple === true
   if ('select' in selector) return selector.select.multiple === true
   return false
 }
+
+/**
+ * Every field a schema owns, groups walked into.
+ *
+ * One list rather than one per level, because a group in this library is `flatten: true`
+ * (see `HaFormExpandable`): its rows read and write the same flat config the rows beside
+ * it do, so the only thing the nesting changes is where they are drawn. A version of this
+ * that stopped at the group reported the group's own name as the field, and
+ * `applyFormData` then wrote none of the rows inside it: an Advanced section that looked
+ * right and saved nothing.
+ */
+export const fieldNames = (schema: readonly HaFormSchema[]): string[] =>
+  schema.flatMap(node => ('selector' in node ? [node.name] : fieldNames(node.schema)))
 
 /**
  * What `ha-form` is handed: the config, with the defaults showing through where it is
@@ -59,15 +73,25 @@ export const formData = (
 ): Record<string, unknown> => {
   const data: Record<string, unknown> = { ...defaults, ...config }
 
-  for (const node of schema) {
-    const multiple = isMultiple(node.selector)
-    const value = data[node.name]
-    // `isBlank`, not `!== undefined`: a bare `entities:` in the YAML parses to `null`,
-    // and wrapping that would show the picker one empty row it cannot fill and then
-    // write `[null]` back out.
-    if (multiple && !isBlank(value) && !Array.isArray(value)) data[node.name] = [value]
+  const widen = (nodes: readonly HaFormSchema[]): void => {
+    for (const node of nodes) {
+      // A group holds rows, not a value of its own, and its rows are the ones that might
+      // need widening. Walked rather than skipped: a `multiple` picker inside an Advanced
+      // section is one hand-written scalar away from the same throw.
+      if (!('selector' in node)) {
+        widen(node.schema)
+        continue
+      }
+      const multiple = isMultiple(node.selector)
+      const value = data[node.name]
+      // `isBlank`, not `!== undefined`: a bare `entities:` in the YAML parses to `null`,
+      // and wrapping that would show the picker one empty row it cannot fill and then
+      // write `[null]` back out.
+      if (multiple && !isBlank(value) && !Array.isArray(value)) data[node.name] = [value]
+    }
   }
 
+  widen(schema)
   return data
 }
 
@@ -146,19 +170,34 @@ export abstract class CupertinoCardEditor<C extends LovelaceCardConfig = Lovelac
   protected abstract fields(): readonly HaFormSchema[]
 
   /**
-   * Every row of the form: the card's own, and then the ones every card in the library
-   * shares.
+   * The rows a card wants *below* the shared ones, which in practice means a folded
+   * section.
+   *
+   * `fields()` is where a row goes; this exists for the one thing that has to stay at the
+   * bottom however the dialog grows. An **Advanced** disclosure triangle is the floor of a
+   * settings panel: anything drawn under it reads as an option that escaped the fold
+   * rather than as a sibling of the rows above, and **Scale** is an ordinary row in that
+   * reading, so it belongs over the triangle rather than under it.
+   */
+  protected trailingFields(): readonly HaFormSchema[] {
+    return []
+  }
+
+  /**
+   * Every row of the form: the card's own, then the ones every card in the library shares,
+   * then whatever the card keeps folded away at the bottom.
    *
    * Composed here rather than left to each editor to remember, for the same reason `scale`
    * lives on `CupertinoCardConfig` rather than on one card's config: it is not a question
    * one widget gets to answer differently from another, and an option that has to be
    * re-added by hand to each new editor is an option the third card will ship without.
    *
-   * The shared rows go last. A card's own subject (which calendars, which clock) is why
-   * somebody opened the dialog; how big to draw it is a decision taken after that.
+   * The shared rows go after the card's own. A card's subject (which calendars, which
+   * clock) is why somebody opened the dialog; how big to draw it is a decision taken after
+   * that, and anything in `trailingFields` is a decision most people never take at all.
    */
   private schema(): readonly HaFormSchema[] {
-    return [...this.fields(), SCALE_ROW]
+    return [...this.fields(), SCALE_ROW, ...this.trailingFields()]
   }
 
   /**
@@ -260,8 +299,7 @@ export abstract class CupertinoCardEditor<C extends LovelaceCardConfig = Lovelac
     event.stopPropagation()
     if (!this._config) return
 
-    const fields = this.schema().map(node => node.name)
-    this.emitConfig(this.fromForm(this._config, event.detail.value, fields))
+    this.emitConfig(this.fromForm(this._config, event.detail.value, fieldNames(this.schema())))
   }
 
   /**

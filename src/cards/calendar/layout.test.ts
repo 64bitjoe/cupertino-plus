@@ -1,7 +1,9 @@
+/** Packing invariants apply to both column counts, including the two-line single view. */
+
 import { describe, expect, it } from 'vitest'
 
 import type { FlowNode } from './flow'
-import { COST, geometryFor, packFlow, type LayoutColumn, type MoreNode } from './layout'
+import { COST, geometryFor, modeFor, packFlow, type LayoutColumn, type MoreNode } from './layout'
 import type { CalendarItem } from './model'
 
 const item = (title: string, location?: string): CalendarItem => ({
@@ -140,16 +142,11 @@ describe('the reference screenshots', () => {
 
   it('one event with a location: it expands and eats the left column', () => {
     const flow = [row('A', 'Długa 36, Warsawa'), TOMORROW, ...REST_OF_TOMORROW]
-    // The row the location leaves over is the heading's: `TOMORROW` finishes the left
-    // column and its first event reads on at the top of the right one.
-    expect(costs(flow, [4, 7], 'medium')).toEqual([
-      [3, 1],
-      [2, 2, 2],
-    ])
-    expect(titles(flow, [4, 7], 'medium')).toEqual([
-      ['A', 'TOMORROW'],
-      ['T1', 'T2', 'T3'],
-    ])
+    // The location takes three of the four rows and the row it leaves over is not enough
+    // for `TOMORROW` and tomorrow's first event, so the whole of tomorrow starts the right
+    // column and that odd row goes unspent.
+    expect(costs(flow, [4, 7], 'medium')).toEqual([[3], [1, 2, 2, 2]])
+    expect(titles(flow, [4, 7], 'medium')).toEqual([['A'], ['TOMORROW', 'T1', 'T2', 'T3']])
   })
 
   it('a location wins even when it pushes the next event across', () => {
@@ -170,18 +167,34 @@ describe('medium: packing rules', () => {
     expect(columns[0]!.rows[1]!.expanded).toBe(false)
   })
 
-  it('draws a heading that fits and lets its first event cross without it', () => {
+  it('moves a whole section on rather than draw its heading without its first row', () => {
     // Two rows left after the events, and a heading with a timed entry under it needs
-    // three. The heading is worth the row it stands in regardless, and `S1` reads on from
-    // it at the top of the next column; the reservation this replaced moved both.
+    // three. Sunday's name would fit where it stands and Sunday's first event would not,
+    // which is the split the pair exists to refuse: both go, and the two rows the heading
+    // passed over stay blank.
     const flow = [row('A'), row('B'), heading('SUNDAY, 26 JUL'), row('S1')]
-    expect(titles(flow, [6, 7], 'medium')).toEqual([['A', 'B', 'SUNDAY, 26 JUL'], ['S1']])
+    expect(titles(flow, [6, 7], 'medium')).toEqual([
+      ['A', 'B'],
+      ['SUNDAY, 26 JUL', 'S1'],
+    ])
+    expect(packFlow(flow, [6, 7], 'medium')[0]!.used).toBe(4)
   })
 
-  it('lets a heading stand with nothing under it but the count', () => {
-    // The screenshot the heading rule comes from: a date over `2 more events`, with not one
-    // of that day's events drawn. The heading fits where it is, its first event does not,
-    // and the row that leaves over says how much of the day is missing.
+  it('asks for the same room whether or not the first event carries a location', () => {
+    // Three rows left and a heading whose event has an address on it. The pair is priced
+    // at what that event costs plainly, so the section starts here and the location is
+    // the thing that gives way: a day that began in one column or the other depending on
+    // whether its first event happened to name a street would be the packing showing.
+    const flow = [row('A'), row('B'), TOMORROW, row('T1', 'Długa 36, Warsawa')]
+    expect(costs(flow, [7, 7], 'medium')).toEqual([[2, 2, 1, 2], []])
+    expect(titles(flow, [7, 7], 'medium')[0]).toEqual(['A', 'B', 'TOMORROW', 'T1'])
+  })
+
+  it('lets a heading arrive with the count when its own events cannot follow it', () => {
+    // The other screenshot: a date over `2 more events`, with not one of that day's events
+    // drawn. Two rows left and tomorrow's first event needs three of them with the heading,
+    // so the section is cut whole; the count is a row of tomorrow's all the same, and two
+    // spare rows is exactly what the pair costs.
     const flow = [row('A'), row('B'), row('C'), TOMORROW, row('T1'), row('T2')]
     expect(titles(flow, [4, 4], 'medium')).toEqual([
       ['A', 'B'],
@@ -189,9 +202,11 @@ describe('medium: packing rules', () => {
     ])
   })
 
-  it('takes back a heading that came out the last row on the card', () => {
-    // It fits at the foot of the right column, none of Sunday does, and there is no row
-    // left for a count either, so what it heads is nothing at all.
+  it('draws no heading at all where the count cannot follow it either', () => {
+    // One row left at the foot of the right column. Sunday cannot start there (three
+    // rows), and neither can it start with the count (two), with no location line in the
+    // column to hand back for the second. So the day goes unmentioned and the row goes
+    // unspent: a heading over nothing announces its own absence.
     const flow = [row('A'), row('B'), TOMORROW, row('T1'), heading('SUNDAY, 26 JUL'), row('S1')]
     expect(titles(flow, [4, 4], 'medium')).toEqual([
       ['A', 'B'],
@@ -315,6 +330,31 @@ describe('the tail indicator', () => {
     ])
   })
 
+  it('hands back a location line to say a day exists at all', () => {
+    // The default footprint, and the pair one row short at the foot of the right column:
+    // the last location drawn there covers it, exactly as it covers a count under an
+    // event. Tomorrow's name and the size of it are worth more than the street under `D`,
+    // and a day the reader would otherwise never hear of is the dearest thing on offer.
+    const flow = [
+      row('A'),
+      row('B'),
+      row('C', 'Długa 36, Warsawa'),
+      row('D', 'Focha 4, Warsawa'),
+      TOMORROW,
+      row('T1'),
+    ]
+    expect(titles(flow, [4, 7], 'medium')).toEqual([
+      ['A', 'B'],
+      ['C', 'D', 'TOMORROW', '1 more'],
+    ])
+    // `C` keeps its three rows and `D` gives its line back: the last one handed out is the
+    // first one taken away.
+    expect(costs(flow, [4, 7], 'medium')).toEqual([
+      [2, 2],
+      [3, 2, 1, 1],
+    ])
+  })
+
   it('counts only the day it is drawn inside, not the fortnight behind it', () => {
     // Four of today's events did not fit and neither did any of tomorrow's three. The row
     // sits inside today, so it speaks for today: `4 more events`, not seven.
@@ -412,8 +452,8 @@ describe('the tail indicator', () => {
     for (const flow of flows) {
       for (let height = 100; height <= 800; height += 2) {
         for (const mode of ['small', 'medium'] as const) {
-          for (const todayEmpty of [false, true]) {
-            const { budgets } = geometryFor(mode, height, todayEmpty)
+          for (const anchorEmpty of [false, true]) {
+            const { budgets } = geometryFor(mode, height, anchorEmpty)
             const columns = packFlow(flow, budgets, mode)
             const rows = columns.flatMap(column => column.rows)
             const indicator = rows.some(r => r.node.type === 'more')
@@ -531,13 +571,14 @@ describe('invariants, over twenty thousand random flows', () => {
     return flow
   }
 
-  it('holds its budget, never ends on a heading, and never reorders', () => {
+  it('holds its budget, never orphans a heading, and never reorders', () => {
     const broken: string[] = []
     let indicators = 0
+    let headings = 0
 
     for (let trial = 0; trial < 20_000 && broken.length === 0; trial += 1) {
       const flow = randomFlow()
-      const mode = random(2) ? 'medium' : 'small'
+      const mode = (['small', 'medium', 'single'] as const)[random(3)]!
       const budgets = mode === 'medium' ? [random(9), random(11)] : [random(9)]
       const columns = packFlow(flow, budgets, mode)
       const where = JSON.stringify({ mode, budgets, flow: flow.map(n => n.key) })
@@ -547,14 +588,17 @@ describe('invariants, over twenty thousand random flows', () => {
         if (column.rows.reduce((sum, r) => sum + r.cost, 0) !== column.used) {
           broken.push(`used does not match the rows: ${where}`)
         }
+        // The pair, stated over every column rather than over the card: a heading is
+        // never the last row of one, so the day's name and the first row of that day are
+        // always found in the same place. The last column drawn is the card's end and is
+        // covered by the same line, a heading there heading nothing at all.
+        if (column.rows[column.rows.length - 1]?.node.type === 'header') {
+          broken.push(`heading left at the foot of a column: ${where}`)
+        }
       }
 
       const rows = columns.flatMap(column => column.rows)
-      // A heading may end a column, the flow carrying on in the next one, but not the
-      // card: with nothing after it anywhere it heads nothing at all.
-      if (rows[rows.length - 1]?.node.type === 'header') {
-        broken.push(`heading left as the last row drawn: ${where}`)
-      }
+      headings += rows.filter(r => r.node.type === 'header').length
       const tail = rows.filter(r => r.node.type === 'more')
       indicators += tail.length
       if (tail.length > 1) broken.push(`more than one indicator: ${where}`)
@@ -589,8 +633,10 @@ describe('invariants, over twenty thousand random flows', () => {
     }
 
     expect(broken).toEqual([])
-    // Everything above is vacuous on a sample that never overflowed.
+    // Everything above is vacuous on a sample that never overflowed, and the pair is
+    // vacuous on one that never drew a day's name in the first place.
     expect(indicators).toBeGreaterThan(1_000)
+    expect(headings).toBeGreaterThan(1_000)
   })
 })
 
@@ -715,5 +761,75 @@ describe('geometry', () => {
         expect(geometryFor('small', height, false, scale).budgets[0]).toBe(left)
       }
     }
+  })
+})
+
+describe('automatic single column', () => {
+  it('uses one column for a large square and keeps small squares and wide bands unchanged', () => {
+    expect(modeFor({ width: 500, height: 504 })).toBe('single')
+    expect(modeFor({ width: 500, height: 440 }, 1, 'auto')).toBe('single')
+    expect(modeFor({ width: 246, height: 248 })).toBe('small')
+    expect(modeFor({ width: 246, height: 504 })).toBe('small')
+    expect(modeFor({ width: 500, height: 248 })).toBe('medium')
+    expect(modeFor({ width: 500, height: 376 })).toBe('medium')
+    expect(modeFor({ width: 800, height: 400 })).toBe('medium')
+  })
+
+  it('changes at the size and proportion boundaries with both dimensions scaled', () => {
+    for (const scale of [0.8, 1, 1.3]) {
+      const box = (width: number, height: number) => ({
+        width: width * scale,
+        height: height * scale,
+      })
+      expect(modeFor(box(340, 340), scale)).toBe('single')
+      expect(modeFor(box(340, 339), scale)).toBe('medium')
+      expect(modeFor(box(339, 500), scale)).toBe('small')
+      expect(modeFor(box(500, 400), scale)).toBe('single')
+      expect(modeFor(box(500, 399), scale)).toBe('medium')
+    }
+  })
+
+  it('honours an explicit choice in either direction at every footprint', () => {
+    expect(modeFor({ width: 246, height: 184 }, 1, true)).toBe('single')
+    expect(modeFor({ width: 500, height: 504 }, 1, false)).toBe('medium')
+    expect(modeFor({ width: 246, height: 504 }, 1, false)).toBe('small')
+  })
+})
+
+describe('single column geometry', () => {
+  it('spends the date block on rows and reserves one line for an empty anchor', () => {
+    expect(geometryFor('single', 248, false).budgets).toEqual([6])
+    expect(geometryFor('single', 248, true).budgets).toEqual([5])
+    expect(geometryFor('single', 184, false, 1.3).budgets).toEqual([2])
+  })
+
+  it('keeps locations inside two-line items without trading them for the count', () => {
+    const columns = packFlow([row('A', 'here'), row('B', 'there'), row('C')], [5], 'single')
+    expect(columns[0]!.rows.map(r => r.cost)).toEqual([2, 2, 1])
+    expect(columns[0]!.rows.every(r => !r.expanded)).toBe(true)
+    expect(more(columns)?.count).toBe(1)
+  })
+
+  it('fits the measured two-line rows and full headings at every supported scale', () => {
+    const broken: string[] = []
+    let samples = 0
+    for (const scale of [0.8, 0.9, 1, 1.1, 1.3]) {
+      for (let height = 100; height <= 800; height += 1) {
+        for (const anchorEmpty of [false, true]) {
+          const [budget] = geometryFor('single', height, anchorEmpty, scale).budgets
+          const content = Math.max(0, (height - 2) / scale - 32 - 28 - (anchorEmpty ? 32 : 0))
+          // Compact rows cost 56px; every one-row node is at most 24px, including
+          // the single view's taller heading. A gap is paid only between nodes.
+          const compacts = Math.floor(budget! / 2)
+          const single = budget! % 2
+          const nodes = compacts + single
+          const drawn = compacts * 56 + single * 24 + Math.max(0, nodes - 1) * 6
+          if (drawn > content) broken.push(`${height}px at ${scale}, empty ${anchorEmpty}`)
+          samples += 1
+        }
+      }
+    }
+    expect(broken).toEqual([])
+    expect(samples).toBeGreaterThan(7_000)
   })
 })

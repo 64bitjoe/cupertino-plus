@@ -1,27 +1,44 @@
+/**
+ * The calendar's editor keeps presentation separate from footprint: Single Column
+ * follows the measured box by default, with explicit overrides in either direction.
+ */
+
+import { cwBrowserLocale, t } from '../../core/i18n'
+import { mdiTune } from '@mdi/js'
+
+import {
+  BLOCKLIST_FIELD,
+  BLOCKLIST_HELPER,
+  BLOCKLIST_LABEL,
+  BLOCKLIST_ROW,
+  blocklistTerms,
+} from '../../core/blocklist'
 import { CupertinoCardEditor } from '../../core/card-editor'
 import { PANEL_CONTAINER_FIELD, PANEL_DEFAULT_CONTAINER } from '../../core/container'
 import { defineElement } from '../../core/register'
 import type { HaFormSchema } from '../../core/types/ha'
 import type { CalendarCardConfig } from './calendar-card'
-import { TIME_FORMAT_OPTIONS } from '../../core/time-preferences'
+import { TIME_FORMAT_OPTIONS, timePreferences } from '../../core/time-preferences'
+import { displayTimeZone } from './datetime'
+import {
+  DEFAULT_DAY_SPAN,
+  MAX_DAY_OFFSET,
+  MAX_DAY_SPAN,
+  MIN_DAY_OFFSET,
+  MIN_DAY_SPAN,
+  dayWindow,
+  type DayWindow,
+} from './flow'
+import { windowSummary, type FormatContext } from './format'
 import { remindersEnabled } from './todo-source'
 
 export const CALENDAR_EDITOR_TAG = 'cupertino-plus-calendar-editor'
 
 /**
- * Partly localised: Home Assistant has a translated string for the calendar list (its own
- * calendar card uses it) and one for the to-do lists, which is the name of its own to-do
- * panel rather than a card label, but it is the same words in the user's language and the
- * alternative is English. There is nothing for the other two rows. `localize` answers an
- * empty string for a key it does not know, which is what the `||`s are for.
- */
-const CALENDARS_KEY = 'ui.panel.lovelace.editor.card.calendar.calendar_entities'
-const TODO_LISTS_KEY = 'panel.todo'
-
-/**
- * Five rows of the card's own, and it took a detour to get here. (Another, **Scale**,
- * arrives from `CupertinoCardEditor`, since it belongs to every card in the library, not to
- * this one.)
+ * Six rows of the card's own, and it took a detour to get here. (A seventh, **Scale**,
+ * arrives from `CupertinoCardEditor` under them, since it belongs to every card in the
+ * library rather than to this one, and three more are folded away in **Advanced** under
+ * that: see `advancedSection`.)
  *
  * There was a `size` row as well: two tiles, Small and Medium, each with a line of copy.
  * It looked like the more helpful editor and was the less helpful one. The sections layout
@@ -33,16 +50,16 @@ const TODO_LISTS_KEY = 'panel.todo'
  * helper line.
  *
  * What remains is the questions the card cannot answer for itself: where its rows come
- * from, and which clock to print them on. The clock is here for a narrower reason than the
- * entities are. See `TIME_FORMAT_OPTIONS`. **Background** is last and the one question about
- * paint rather than content: whether the card sits on the theme's surface or on the glass the
- * chips and tiles cards use, which is a judgement about the dashboard behind it and so the
- * user's (`core/container.ts`).
+ * from, which clock to print them on, and whether to keep one column at every width.
+ * The clock is here for a narrower reason than the entities are. See `TIME_FORMAT_OPTIONS`.
+ * **Background** is last and the one question about paint rather than content: whether the
+ * card sits on the theme's surface or on the glass the chips and tiles cards use, which is a
+ * judgement about the dashboard behind it and so the user's (`core/container.ts`).
  */
 const CLOCK_LABELS: Record<string, string> = {
-  system: 'System',
-  '12': '12-hour',
-  '24': '24-hour',
+  system: t('calendar.system'),
+  '12': t('calendar.hour12'),
+  '24': t('calendar.hour24'),
 }
 
 const CALENDARS_ROW: HaFormSchema = {
@@ -56,6 +73,19 @@ const CALENDARS_ROW: HaFormSchema = {
 const REMINDERS_ROW: HaFormSchema = {
   name: 'show_reminders',
   selector: { boolean: {} },
+}
+
+const SINGLE_COLUMN_ROW: HaFormSchema = {
+  name: 'single_column',
+  selector: {
+    select: {
+      options: [
+        { value: 'auto', label: t('calendar.automatic') },
+        { value: 'on', label: t('calendar.alwaysOn') },
+        { value: 'off', label: t('calendar.off') },
+      ],
+    },
+  },
 }
 
 const TODO_LISTS_ROW: HaFormSchema = {
@@ -77,13 +107,82 @@ const CLOCK_ROW: HaFormSchema = {
   },
 }
 
+/* Boxes, not sliders. `ha-selector-number` draws a slider the moment it has both a `min`
+   and a `max` unless `mode` says otherwise, and a slider is the wrong shape for this: 63
+   positions to drag through, when every value anybody wants is within three of zero and
+   is quicker typed. `min`/`max` still earn their place on a box, as the steppers' bounds
+   and as the range the card itself clamps to (`dayWindow`), so the control can express
+   everything the card accepts and nothing it does not. */
+const OFFSET_ROW: HaFormSchema = {
+  name: 'day_offset',
+  selector: {
+    number: {
+      min: MIN_DAY_OFFSET,
+      max: MAX_DAY_OFFSET,
+      step: 1,
+      mode: 'box',
+      unit_of_measurement: t('calendar.days'),
+    },
+  },
+}
+
+const SPAN_ROW: HaFormSchema = {
+  name: 'days_to_show',
+  selector: {
+    number: {
+      min: MIN_DAY_SPAN,
+      max: MAX_DAY_SPAN,
+      step: 1,
+      mode: 'box',
+      unit_of_measurement: t('calendar.days'),
+    },
+  },
+}
+
+/**
+ * The two window rows above and the title filter, behind a disclosure triangle.
+ *
+ * A section rather than more rows in the list, because of who is looking: every row
+ * above it is a question a user of this card has to answer, and these are a question
+ * almost nobody has. Left in the open they would read as more things to decide before
+ * the card works, which is what an Advanced section exists to say they are not. It is the
+ * last thing in the dialog for the same reason, **Scale** included; see `trailingFields`.
+ * `flatten` keeps the config flat behind it; see `HaFormExpandable`.
+ *
+ * It arrives **open** for a card that is actually pointed somewhere, which is the one thing
+ * a folded section gets wrong: a user coming back to a card pinned to tomorrow would
+ * otherwise find nothing in the dialog that says so, and the only visible sign would be a
+ * date block disagreeing with the calendar behind it.
+ *
+ * On the window rather than on the keys being present, and the difference is the whole
+ * reason it is written this way: `defaults()` writes both keys through on the first edit
+ * anywhere in the form, so a test for presence would have the section spring open the
+ * moment somebody changed the clock. Reading the window instead means the flag only ever
+ * changes when there is something in there to see. A non-empty block list opens it too,
+ * since otherwise missing events would have no explanation in the editor.
+ */
+const advancedSection = (config: CalendarCardConfig | undefined): HaFormSchema => {
+  const { offsetDays, spanDays } = dayWindow(config)
+  return {
+    name: 'advanced',
+    type: 'expandable',
+    flatten: true,
+    title: t('common.advanced'),
+    iconPath: mdiTune,
+    expanded:
+      offsetDays !== 0 ||
+      spanDays !== DEFAULT_DAY_SPAN ||
+      blocklistTerms(config?.blocklist).length > 0,
+    schema: [OFFSET_ROW, SPAN_ROW, BLOCKLIST_ROW],
+  }
+}
+
 /**
  * The calendar card's visual editor.
  *
  * Where the card's rows come from and which clock it draws them on, plus the library-wide
- * **Scale** the base adds. The footprint belongs to the Layout tab, and everything else
- * about how the card is drawn it works out from the box it ends up in and that one factor;
- * see `docs/calendar-widget-rules.md`.
+ * **Scale** the base adds. The footprint belongs to the Layout tab; Single Column changes
+ * the reading order, and the measured box still decides how many rows fit.
  */
 class CupertinoCalendarCardEditor extends CupertinoCardEditor<CalendarCardConfig> {
   /**
@@ -98,30 +197,113 @@ class CupertinoCalendarCardEditor extends CupertinoCardEditor<CalendarCardConfig
    */
   protected override fields(): readonly HaFormSchema[] {
     return remindersEnabled(this._config?.show_reminders)
-      ? [CALENDARS_ROW, REMINDERS_ROW, TODO_LISTS_ROW, CLOCK_ROW, PANEL_CONTAINER_FIELD]
-      : [CALENDARS_ROW, REMINDERS_ROW, CLOCK_ROW, PANEL_CONTAINER_FIELD]
+      ? [
+          CALENDARS_ROW,
+          REMINDERS_ROW,
+          TODO_LISTS_ROW,
+          CLOCK_ROW,
+          SINGLE_COLUMN_ROW,
+          PANEL_CONTAINER_FIELD,
+        ]
+      : [CALENDARS_ROW, REMINDERS_ROW, CLOCK_ROW, SINGLE_COLUMN_ROW, PANEL_CONTAINER_FIELD]
+  }
+
+  /**
+   * Under **Scale**, at the very bottom of the dialog, which is what `trailingFields` is
+   * for rather than another entry in `fields()`: see `CupertinoCardEditor`.
+   */
+  protected override trailingFields(): readonly HaFormSchema[] {
+    return [advancedSection(this._config)]
   }
 
   /**
    * What a config that says nothing actually does, shown rather than left blank: an unset
-   * radio group reads as broken rather than as a default, and a switch parked at off would
-   * be saying the opposite of what the card is doing.
+   * radio group reads as broken rather than as a default, a switch parked at off would be
+   * saying the opposite of what the card is doing, and an empty number box is a question
+   * about the default it cannot answer. The first edit writes them through into the
+   * config, which is what Home Assistant's own card editors do with theirs.
    */
   protected override defaults(): Partial<CalendarCardConfig> {
-    return { time_format: 'system', show_reminders: true, container: PANEL_DEFAULT_CONTAINER }
+    const { offsetDays, spanDays } = dayWindow(undefined)
+    return {
+      time_format: 'system',
+      show_reminders: true,
+      single_column: 'auto',
+      day_offset: offsetDays,
+      days_to_show: spanDays,
+      container: PANEL_DEFAULT_CONTAINER,
+    }
+  }
+
+  /**
+   * The window as the card will read it, and the clock to describe it against.
+   *
+   * Both come from the same two functions the card itself uses, which is the point: an
+   * Advanced section that worked its own defaults or its own timezone out would be a
+   * second opinion about what the card is going to draw, and the first day it disagreed
+   * would be the day somebody stopped trusting the sentence under the box.
+   */
+  private get _window(): DayWindow {
+    return dayWindow(this._config)
+  }
+
+  private get _ctx(): FormatContext {
+    const { locale: profileLocale, hour12 } = timePreferences(
+      this.hass?.locale,
+      this._config?.time_format,
+    )
+    const locale = cwBrowserLocale ?? profileLocale
+    return { locale, timeZone: displayTimeZone(this.hass), hour12 }
+  }
+
+  /**
+   * Selectors carry strings; existing YAML carries booleans. Keeping that conversion
+   * at the form boundary preserves true/false as explicit choices rather than treating
+   * false as an absent preference and switching it back on when the card grows.
+   */
+  protected override toForm(config: CalendarCardConfig): Record<string, unknown> {
+    return {
+      ...super.toForm(config),
+      single_column:
+        config.single_column === true ? 'on' : config.single_column === false ? 'off' : 'auto',
+    }
+  }
+
+  protected override fromForm(
+    config: CalendarCardConfig,
+    data: Record<string, unknown>,
+    fields: readonly string[],
+  ): CalendarCardConfig {
+    return super.fromForm(
+      config,
+      {
+        ...data,
+        single_column:
+          data.single_column === 'on' ? true : data.single_column === 'off' ? false : 'auto',
+      },
+      fields,
+    )
   }
 
   /** The default branches hand the shared rows back to the base: see `CupertinoCardEditor`. */
   protected override label(schema: HaFormSchema): string {
     switch (schema.name) {
       case 'entities':
-        return this.hass?.localize(CALENDARS_KEY) || 'Calendars'
+        return t('calendar.calendars')
       case 'show_reminders':
-        return 'Reminders'
+        return t('calendar.reminders')
       case 'todo_entities':
-        return this.hass?.localize(TODO_LISTS_KEY) || 'To-do lists'
+        return t('calendar.todoLists')
       case 'time_format':
-        return 'Clock'
+        return t('calendar.clock')
+      case 'single_column':
+        return t('calendar.singleColumn')
+      case 'day_offset':
+        return t('calendar.firstDay')
+      case 'days_to_show':
+        return t('calendar.daysShown')
+      case BLOCKLIST_FIELD:
+        return BLOCKLIST_LABEL
       case 'container':
         return 'Background'
       default:
@@ -132,19 +314,31 @@ class CupertinoCalendarCardEditor extends CupertinoCardEditor<CalendarCardConfig
   protected override helper(schema: HaFormSchema): string | undefined {
     switch (schema.name) {
       case 'entities':
-        return 'Leave empty to show every calendar.'
+        return t('calendar.calendarsHelp')
       case 'show_reminders':
         // What "reminder" means here, in the one line there is room for it: a to-do item
         // with a due date. An item with no due date has no day to be drawn on, so a list
         // being shown is not the same as all of it being shown.
-        return 'Draw to-do items that have a due date alongside your events.'
+        return t('calendar.remindersHelp')
       case 'todo_entities':
-        return 'Leave empty to read every to-do list.'
+        return t('calendar.todoListsHelp')
+      case 'single_column':
+        return t('calendar.singleColumnHelp')
       case 'time_format':
         // Worth spelling out: "System" is the Home Assistant profile setting, not the
         // operating system's, and the profile's own detection cannot see, for instance,
         // macOS's 24-hour switch, which is exactly when the other two earn their place.
-        return 'System follows your Home Assistant time format. Pick one to override it.'
+        return t('calendar.clockHelp')
+      case 'day_offset':
+        // The units, in the only place they can be stated: the box's own suffix says
+        // `days`, which leaves "days from when, and which way" to this line.
+        return t('calendar.firstDayHelp')
+      case 'days_to_show':
+        // The pair, read back as a sentence. This is what makes two numbers a feature
+        // rather than a puzzle: see `windowSummary`.
+        return windowSummary(this._window, new Date(), this._ctx)
+      case BLOCKLIST_FIELD:
+        return BLOCKLIST_HELPER
       default:
         return super.helper(schema)
     }

@@ -1,8 +1,9 @@
 /**
  * The arc, as arithmetic.
  *
- * Shared between the battery and complication cards. This module has no opinion about colour:
- * the battery card draws it green, the complication card as configured. Everything here is
+ * Shared between the complication and live activity cards; the battery card draws its ring
+ * through `ui/complication/` instead. This module has no opinion about colour: each card draws
+ * it as configured. Everything here is
  * the mathematics — in the ring's own coordinate space, never in pixels — so both cards use
  * it without knowing each other's pixels.
  *

@@ -16,11 +16,14 @@
 import {
   mdiBatteryHigh,
   mdiCalendarMonth,
+  mdiClockOutline,
   mdiFormatListChecks,
+  mdiGauge,
   mdiGaugeLow,
   mdiRhombusOutline,
   mdiSofaOutline,
   mdiTimerOutline,
+  mdiToggleSwitch,
   mdiViewGridOutline,
   mdiWeatherPartlyCloudy,
 } from '@mdi/js'
@@ -56,10 +59,17 @@ import {
   BATTERY_CARD_TAG,
   CALENDAR_CARD_TAG,
   CHIPS_CARD_TAG,
+  CLOCK_CARD_TAG,
   COMPLICATION_CARD_TAG,
+  COMPLICATIONS_CARD_TAG,
+  CONTROLS_CARD_TAG,
+  REMINDERS_CARD_TAG,
   TILES_CARD_TAG,
   WEATHER_CARD_TAG,
 } from '../../src/index'
+import { COMPLICATION_APPEARANCES } from '../../src/cards/complications/model'
+import { COMPLICATION_SETS, COMPLICATION_WEATHER } from '../complications-entities'
+import { CONTROL_STATES } from '../control-entities'
 import { DEFAULT_DEVICE_SET, DEVICE_SETS, deviceSet } from '../battery-devices'
 import { CHIP_SETS, DEFAULT_CHIP_SET, chipSet } from '../chip-fixtures'
 import {
@@ -85,6 +95,7 @@ import {
 } from '../../src/cards/live-activity/model'
 import { ACTIVITY_SETS, DEFAULT_ACTIVITY_SET, activitySet } from '../live-activity-fixtures'
 import { DEFAULT_WEATHER_SET, WEATHER_SETS, weatherEntity } from '../weather-fixtures'
+import { DEFAULT_REMINDER_LIST, REMINDER_LISTS, reminderList } from '../reminders-lists'
 import {
   DEFAULT_SCALE,
   MAX_SCALE,
@@ -220,6 +231,7 @@ const SCENARIO_LABELS: Record<string, string> = {
   reminders: 'Reminders and events',
   'all-day': 'An all-day event',
   'all-day-busy': 'All-day, on a busy day',
+  'past-day': 'A day already gone',
   'skip-empty-day': 'Tomorrow is empty',
   empty: 'Nothing at all',
 }
@@ -280,9 +292,10 @@ const calendar: Widget = {
   ],
 
   /**
-   * Which calendars the card follows is not a control on this page: the card's own editor
-   * asks for it, and the Advanced section runs that editor. Two pickers for one key is a
-   * question a visitor should not have to answer twice.
+   * Which calendars the card follows is not a control on this page, and neither is which
+   * days: the card's own editor asks for both, and the Advanced section runs that editor.
+   * Two controls for one key is a question a visitor should not have to answer twice.
+   * `day_offset` against the `A day already gone` fixture is the pair worth trying there.
    */
   toConfig(args) {
     const entities = readList(args, 'entities')
@@ -969,6 +982,204 @@ const history = preset(
   { entities: 'four', style: 'rectangular-graph', sparkline: '24' },
 )
 
+/**
+ * Readable names for the lists, and each one names what the card does with it rather than
+ * what is on it: which of them a visitor wants is a question about the card.
+ */
+const LIST_LABELS: Record<string, string> = {
+  home: 'A full list',
+  errands: 'Three items',
+  packing: 'Nothing left to do',
+  shared: 'Read-only: no ticks',
+  none: 'Nothing configured',
+}
+
+const reminders: Widget = {
+  id: 'reminders',
+  name: 'Reminders',
+  tagline: 'One to-do list, and how much of it is still ahead of you.',
+  icon: mdiFormatListChecks,
+  tag: REMINDERS_CARD_TAG,
+
+  props: [
+    {
+      kind: 'select',
+      name: 'list',
+      label: 'List',
+      description: 'Mock to-do lists, one per thing the card does with one.',
+      group: 'card',
+      options: Object.keys(REMINDER_LISTS).map(value => ({
+        value,
+        label: LIST_LABELS[value] ?? titleCase(value),
+      })),
+      initial: DEFAULT_REMINDER_LIST,
+    },
+  ],
+
+  /**
+   * In the **Card** group and printed verbatim, like the battery card's devices and for the
+   * same reason: this card has no fixtures either. It reads `hass.states` and one
+   * `todo/item/subscribe` subscription exactly as it would on a dashboard, and all the
+   * harness supplies is which list to point it at, so the YAML above the control is the
+   * config that produced what is on screen. The entity id is the mock installation's, which
+   * is the one thing a visitor has to substitute.
+   *
+   * Ticking a row off in the preview really does call `todo.update_item` against that mock
+   * list, and `mock-hass.ts` pushes the list back the way Home Assistant does. It is the one
+   * control on this page whose effect outlives the render it caused.
+   */
+  toConfig(args) {
+    const entityId = reminderList(readString(args, 'list', DEFAULT_REMINDER_LIST))
+    // Omitted rather than written empty: a card with no list is a card that has not been
+    // told, and `entity: ''` is not a config anybody would paste.
+    return entityId ? { entity: entityId } : {}
+  },
+
+  toFixture() {
+    return {}
+  },
+}
+
+const controls: Widget = {
+  id: 'controls',
+  name: 'Controls',
+  tagline: 'Lights, fans and switches in the order you use them.',
+  icon: mdiToggleSwitch,
+  tag: CONTROLS_CARD_TAG,
+  props: [
+    {
+      kind: 'select',
+      name: 'format',
+      label: 'Tile format',
+      group: 'card',
+      options: [
+        { value: 'auto', label: 'Auto' },
+        { value: 'rectangle', label: 'Side by side' },
+        { value: 'square', label: 'Stacked' },
+      ],
+      initial: 'auto',
+    },
+  ],
+  toConfig(args) {
+    return {
+      entities: CONTROL_STATES.map(entity => entity.entity_id),
+      format: readString(args, 'format', 'auto'),
+    }
+  },
+  toFixture() {
+    return {}
+  },
+}
+
+const complications: Widget = {
+  id: 'complications',
+  name: 'Complications',
+  tagline: 'Read different sensors together.',
+  icon: mdiGauge,
+  tag: COMPLICATIONS_CARD_TAG,
+  props: [
+    {
+      kind: 'select',
+      name: 'example',
+      label: 'Example',
+      group: 'card',
+      initial: 'mixed',
+      options: [
+        { value: 'mixed', label: 'Mixed complications' },
+        { value: 'weather', label: 'Weather readings' },
+        { value: 'indoor', label: 'Indoor sensors' },
+      ],
+    },
+    {
+      kind: 'select',
+      name: 'color_mode',
+      label: 'Appearance',
+      group: 'card',
+      initial: 'color',
+      options: Object.entries(COMPLICATION_APPEARANCES).map(([value, label]) => ({ value, label })),
+    },
+  ],
+  toConfig(args) {
+    const example = readString(args, 'example', 'mixed')
+    const rows =
+      example === 'weather'
+        ? COMPLICATION_SETS.weather
+        : example === 'indoor'
+          ? COMPLICATION_SETS.indoor
+          : COMPLICATION_SETS.mixed
+    const appearance = readString(args, 'color_mode', 'color')
+    return {
+      entities:
+        appearance !== 'color'
+          ? rows.map(row => ({
+              ...(typeof row === 'string' ? { entity: row } : row),
+              color_mode: appearance,
+            }))
+          : rows,
+    }
+  },
+  toFixture() {
+    return {}
+  },
+}
+
+const clock: Widget = {
+  id: 'clock',
+  name: 'Clock',
+  tagline: 'See the time, weather and up to four readings.',
+  icon: mdiClockOutline,
+  tag: CLOCK_CARD_TAG,
+  props: [
+    {
+      kind: 'select',
+      name: 'weather',
+      label: 'Weather',
+      group: 'card',
+      initial: 'show',
+      options: [
+        { value: 'show', label: 'With weather' },
+        { value: 'hide', label: 'Without weather' },
+      ],
+    },
+    {
+      kind: 'select',
+      name: 'date',
+      label: 'Date',
+      group: 'card',
+      initial: 'show',
+      options: [
+        { value: 'show', label: 'Show date' },
+        { value: 'hide', label: 'Hide date' },
+      ],
+    },
+    {
+      kind: 'select',
+      name: 'readings',
+      label: 'Complications',
+      group: 'card',
+      initial: 'show',
+      options: [
+        { value: 'show', label: 'Show complications' },
+        { value: 'hide', label: 'Hide complications' },
+      ],
+    },
+  ],
+  toConfig(args) {
+    return {
+      ...(readString(args, 'weather', 'show') === 'show'
+        ? { weather_entity: COMPLICATION_WEATHER }
+        : {}),
+      ...(readString(args, 'date', 'show') === 'hide' ? { show_date: false } : {}),
+      ...(readString(args, 'readings', 'show') === 'show'
+        ? { entities: COMPLICATION_SETS.mixed.slice(0, 4) }
+        : {}),
+    }
+  },
+  toFixture() {
+    return {}
+  },
+}
+
 export const WIDGETS: readonly Widget[] = [
   calendar,
   battery,
@@ -983,20 +1194,28 @@ export const WIDGETS: readonly Widget[] = [
   roomTiles,
   room,
   liveActivity,
+  reminders,
+  controls,
+  complications,
+  clock,
 ]
 
-export const widgetById = (id: string): Widget | undefined => WIDGETS.find(w => w.id === id)
+export const widgetById = (id: string): Widget | undefined =>
+  WIDGETS.find(w => w.id === (id === 'gauge' ? complications.id : id))
 
 /**
  * The rest of the library, as the README's table has it.
  *
  * Listed but not linked; a route to a page saying "not built yet" is a worse answer
  * than a greyed row that already says it. They are here because the first question a
- * visitor asks a two-widget library is whether there will be more.
+ * visitor asks a small library is whether there will be more.
+ *
+ * Empty now that the reminders card is the To-do lists row that used to be in it. Kept
+ * rather than deleted along with the entry: the sidebar renders an empty list as nothing at
+ * all, so this costs a visitor no pixels, and the next planned widget is one line here
+ * instead of a template to write again.
  */
-export const PLANNED: readonly { name: string; icon: string }[] = [
-  { name: 'To-do lists', icon: mdiFormatListChecks },
-]
+export const PLANNED: readonly { name: string; icon: string }[] = []
 
 // ---- Options every card has --------------------------------------------------
 

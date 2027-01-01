@@ -3,6 +3,9 @@
 How to work on the cards: the fast loop, the loop that proves it, and where everything
 lives. The [README](../README.md) is the shop window; this is the workshop behind it.
 
+Run `nvm install` and `pnpm self-update latest-12` to refresh your local tools to the
+latest Node.js 26 and pnpm 12 releases. GitHub Actions resolves both on every run.
+
 ```bash
 pnpm install
 pnpm dev          # the showcase at http://localhost:5173, no Home Assistant needed
@@ -60,8 +63,28 @@ The site is published to GitHub Pages by `.github/workflows/pages.yml` on every 
 serving it from a domain root wants `SITE_BASE=/ pnpm build:site`.
 
 `pnpm test` covers the parts with no pixels in them: selection, ordering, column
-packing, time formatting, including the worked examples at the bottom of the rules
-document.
+packing, time formatting, row budgets, including the worked examples at the bottom of each
+rules document.
+
+## Project icon and HACS
+
+`icon.svg` is the source for the project's two-column mark. The showcase imports it as
+its favicon, so Vite supplies the GitHub Pages prefix. Run `pnpm brand:icon` after editing
+it to regenerate the transparent 256×256 `icon.png`.
+
+Every README `<img>` uses an absolute raw
+GitHub URL because HACS rewrites Markdown image links, but leaves HTML `src` attributes
+alone. Relative paths work on GitHub but break on the HACS detail page, where the base URL
+is Home Assistant's. `render_readme: true` in `hacs.json` makes the README visible there
+after the change is published.
+
+The HACS repository list has a separate limit: dashboard plugins all get the category
+glyph. Its frontend only loads per-project images for integrations, and `hacs.json` has
+no icon field. Adding `brand/` or an `icon` key would therefore leave the list unchanged.
+This was checked against HACS on 19 October 2026:
+[list rendering](https://github.com/hacs/frontend/blob/d97dce047de482e6993419aa898f2267cfb5a152/src/dashboards/hacs-dashboard.ts#L373),
+[Markdown rewriting](https://github.com/hacs/frontend/blob/d97dce047de482e6993419aa898f2267cfb5a152/src/tools/markdown.ts),
+and the [supported manifest fields](https://www.hacs.xyz/docs/publish/start/#hacsjson).
 
 ## Against a real Home Assistant
 
@@ -133,6 +156,14 @@ re-resolves the mount, so it is the fix for both, and it is what to use instead 
 The dev instance loads the `demo` integration, so `calendar.calendar_1` and
 `calendar.calendar_2` exist to develop against. For calendars you can write to, add
 the **Local Calendar** integration in the UI.
+
+`demo` ships no `todo` platform at all, so there is not a single to-do entity here until you
+add **Local To-do** in the UI, which is config-flow only and cannot be put in
+`configuration.yaml`. That is the integration to add for the reminders card and for the
+calendar card's reminder rows, and it is worth adding for the reminders card in particular:
+it advertises every `TodoListEntityFeature`, so ticking an item off actually works. Note
+that `pnpm ha:reset` takes the list with it, since the integration lives in the instance's
+`.storage` and the reset is a `git clean` of `dev/ha-config`.
 
 ## Screenshots
 
@@ -206,6 +237,9 @@ src/
   theme/
     tokens.ts           --cw-* tokens, bridged onto Home Assistant theme variables
     base-styles.ts      structural CSS shared by every card
+  ui/complication/      shared ring, dial and disc templates
+    geometry.ts         sweeps, fractions, dashes and points, all in a 100-unit box
+    complication.ts     the stylesheet a card composes and the template it calls
   cards/<widget>/       one directory per widget
 dev/
   site/                 the showcase, one entry per widget in catalog.ts
@@ -215,12 +249,13 @@ dev/
   chip-fixtures.ts      the same for the chips card, as complication-entities.ts and
                         weather-fixtures.ts are for theirs: one file per card, holding its
                         mock entities beside the config that points at them
+  reminders-lists.ts    the reminders card's mock to-do lists, and the ones the harness offers
   shots.ts              the README's screenshots, as a page a camera can point at
   ha-config/            the throwaway Home Assistant instance
 docs/images/            the README's screenshots, generated, never hand-edited
 ```
 
-Both cards are split so that the rules can be read and tested without a browser:
+All three cards are split so that the rules can be read and tested without a browser:
 
 ```
 cards/calendar/
@@ -238,13 +273,24 @@ cards/battery/
   battery-card.ts          the element: measure the box, draw what the two below decide
   battery-card-editor.ts   one row, plus the fold that keeps a hand-written override
   layout.ts                how many rings, in how many rows, captioned or not, how big
-  ring.ts                  the arc: its coordinate space, and why it is always green
   model.ts                 a Home Assistant state as a device: level, icon, charging
+
+cards/reminders/
+  reminders-card.ts        the element: measure the box, own the clock, draw the answer
+  reminders-card-editor.ts one row, the list to draw; Scale is added by the base editor
+  layout.ts                which of the three shapes the box is, and how many rows it holds
+  completion.ts            what a tap does, and what is drawn while it can be taken back
+  model.ts                 a to-do list and its items, and the page a tap on the name opens
+  source.ts                the one `todo/item/subscribe` subscription the rows arrive on
 ```
 
-The battery card has no `demo-data.ts` and needs none: everything it draws comes out of
-`hass.states`, so a fixture is a mock entity plus the config that points at it, and both live
-in `dev/` rather than in the shipped bundle.
+Neither the battery card nor the reminders card has a `demo-data.ts`, and neither needs one:
+what they draw comes out of the installation they are pointed at, so a fixture is a mock
+entity plus the config that points at it, and both live in `dev/` rather than in the shipped
+bundle. For the battery card that is `dev/battery-devices.ts`; for the reminders card it is
+`dev/reminders-lists.ts`, whose four lists `dev/mock-hass.ts` then serves the
+`todo/item/subscribe` subscription from. The two dated lists defined in `mock-hass.ts` itself
+are the calendar card's, and editing those changes nothing on the reminders card.
 
 Cards read `--cw-*` tokens, never Home Assistant variables directly. `theme/tokens.ts`
 is the single place that bridge lives, so a user's theme restyles every card for free.
@@ -298,6 +344,13 @@ different way than it is. Keep the tab in front, or take a screenshot to bring i
 - [`chips-widget-rules.md`](chips-widget-rules.md): what a chip is, why it has no colour of
   its own, the two containers and the blur that only one of them can afford, and the five
   things a press can be configured to do.
+- [`reminders-widget-rules.md`](reminders-widget-rules.md). The same for the reminders card:
+  which of its three shapes a box gets, how many rows fit, and what a tap on a row does for
+  the five seconds it can be taken back.
+- [`complication-rules.md`](complication-rules.md): the shared dial in `src/ui/complication/`, which is a component
+  rather than a widget, so it has no footprint and no row budget. What it does have is a set of
+  numbers fitted off the reference's own gauges: the notch, the stroke, the dot and the hole
+  under it, and every type size in the middle.
 - [`ha-api-notes.md`](ha-api-notes.md): the Home Assistant APIs this library depends on,
   each verified against the frontend bundle shipped in the HA image rather than against
   documentation, including several points where the widely-repeated advice is now wrong.

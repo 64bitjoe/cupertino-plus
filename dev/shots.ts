@@ -46,6 +46,9 @@
  *    The tiles card is the same case and takes the same exception: one line of 88-unit tiles
  *    is two grid rows on glass, so its shots are framed at two rather than at a 4-row box
  *    that would be half empty dashboard.
+ *
+ *    The reminders card has a third shape that is taller rather than wider, so its large
+ *    shot is `6` rows. See `Shot.columns` and `Shot.rows` below.
  */
 
 import '../src/index'
@@ -58,7 +61,11 @@ import {
   BATTERY_CARD_TAG,
   CALENDAR_CARD_TAG,
   CHIPS_CARD_TAG,
+  CLOCK_CARD_TAG,
   COMPLICATION_CARD_TAG,
+  COMPLICATIONS_CARD_TAG,
+  CONTROLS_CARD_TAG,
+  REMINDERS_CARD_TAG,
   TILES_CARD_TAG,
   WEATHER_CARD_TAG,
 } from '../src/index'
@@ -74,10 +81,13 @@ import {
   PRESSURE,
   WATER_TANK,
 } from './complication-entities'
+import { COMPLICATION_SETS, COMPLICATION_WEATHER } from './complications-entities'
+import { CONTROL_STATES } from './control-entities'
 import { defineHaStubs } from './ha-stubs'
 import { tileSet } from './tile-fixtures'
 import { createMockHass } from './mock-hass'
 import { WEATHER_CABIN, WEATHER_HOME } from './weather-fixtures'
+import { reminderList } from './reminders-lists'
 
 defineHaStubs()
 
@@ -112,21 +122,29 @@ interface Shot {
    */
   config: Partial<LovelaceCardConfig>
   /**
-   * The footprint, in the Layout tab's own units, and **only ever 6×4 or 12×4 here.**
+   * The footprint, in the Layout tab's own units, and **only ever a shape a card was
+   * designed at.**
    *
-   * Those are the two Apple shapes (the square and the 2:1), and they are what a
-   * screenshot is for. Everything between them lays out perfectly well, which is the
-   * point of measuring the box rather than reading a preset, but the in-between
-   * footprints are the flexibility rather than the design: shipping one in the README
-   * would present a shape nobody was aiming for as the shape to aim for. Show the two,
-   * and let the Layout tab be discovered as the thing that also permits the rest.
+   * 6×4 is the square and 12×4 is the 2:1, which are the two the whole library is laid out
+   * for. Everything between them lays out perfectly well, which is the point of measuring
+   * the box rather than reading a preset, but the in-between footprints are the flexibility
+   * rather than the design: shipping one in the README would present a shape nobody was
+   * aiming for as the shape to aim for.
+   *
+   * 12×6 is the reminders card's tall panel: it is where that card
+   * puts its heading over the rows instead of beside them, which is a drawing nobody sees
+   * at either of the other two and is not a variation on them.
+   * `docs/reminders-widget-rules.md` §7 has why the line falls there.
+   *
+   * 12×8 is the calendar's large square. Its single column puts the dates above a
+   * full-width list and the event times on the right; 12×6 retains the two-column view.
    */
   columns: 6 | 12
   /**
-   * See the module comment: `8` exists only for the weather card's `large` layout, and
-   * `2`/`3` only for the chips and tiles cards' much shorter ones.
+   * See the module comment: `8` is for the weather and calendar cards' tall layouts, `6` for
+   * the reminders card's, and `2`/`3` only for the chips and tiles cards' much shorter ones.
    */
-  rows: 2 | 3 | 4 | 8
+  rows: 2 | 3 | 4 | 6 | 8
   theme: 'light' | 'dark'
   /**
    * A wallpaper behind the card instead of the theme's flat dashboard colour, for the
@@ -173,6 +191,10 @@ const tilesShot = (
   over: Record<string, unknown> = {},
 ): Partial<LovelaceCardConfig> => ({ tiles: [...tileSet(set)], ...over })
 
+const remindersShot = (list: string): Partial<LovelaceCardConfig> => ({
+  entity: reminderList(list),
+})
+
 const SHOTS: readonly Shot[] = [
   {
     name: 'calendar-medium',
@@ -209,6 +231,15 @@ const SHOTS: readonly Shot[] = [
     columns: 12,
     rows: 4,
     theme: 'dark',
+  },
+  {
+    name: 'calendar-single-column',
+    caption: 'large: one column, full dates and event times on the right',
+    tag: CALENDAR_CARD_TAG,
+    config: { ...calendarShot('default'), single_column: true },
+    columns: 12,
+    rows: 8,
+    theme: 'light',
   },
   {
     name: 'battery-medium',
@@ -491,6 +522,75 @@ const SHOTS: readonly Shot[] = [
     rows: 4,
     theme: 'light',
     wallpaper: true,
+  },
+  {
+    name: 'reminders-medium',
+    caption: 'medium: the heading beside the rows, five of seven',
+    tag: REMINDERS_CARD_TAG,
+    config: remindersShot('home'),
+    columns: 12,
+    rows: 4,
+    theme: 'light',
+  },
+  {
+    name: 'reminders-small',
+    caption: 'small: name and count on one line, four of seven',
+    tag: REMINDERS_CARD_TAG,
+    config: remindersShot('home'),
+    columns: 6,
+    rows: 4,
+    theme: 'light',
+  },
+  {
+    name: 'reminders-large',
+    caption: 'large: the heading over the rows, and the whole list',
+    tag: REMINDERS_CARD_TAG,
+    config: remindersShot('home'),
+    columns: 12,
+    rows: 6,
+    theme: 'light',
+  },
+  {
+    name: 'reminders-dark',
+    caption: 'medium, dark: a shorter list, so the box outlasts it',
+    tag: REMINDERS_CARD_TAG,
+    config: remindersShot('shared'),
+    columns: 12,
+    rows: 4,
+    theme: 'dark',
+  },
+  {
+    name: 'controls-medium',
+    caption: 'pinned controls for lights, fans and switches',
+    tag: CONTROLS_CARD_TAG,
+    config: {
+      entities: CONTROL_STATES.slice(1, 5).map(entity => entity.entity_id),
+      recommend_devices: false,
+      show_area: false,
+      tile_columns: 2,
+      tile_rows: 2,
+    },
+    columns: 12,
+    rows: 4,
+    theme: 'light',
+  },
+  {
+    name: 'complications-medium',
+    caption: 'temperature, humidity, UV index and wind',
+    tag: COMPLICATIONS_CARD_TAG,
+    config: { entities: COMPLICATION_SETS.weather },
+    columns: 12,
+    rows: 4,
+    theme: 'light',
+  },
+  {
+    name: 'clock-medium',
+    caption: 'time, date, weather and four complications',
+    tag: CLOCK_CARD_TAG,
+    config: { weather_entity: COMPLICATION_WEATHER, entities: COMPLICATION_SETS.mixed },
+    columns: 12,
+    rows: 4,
+    theme: 'light',
   },
 ]
 

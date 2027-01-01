@@ -9,8 +9,8 @@ Two sizes, matching the two Apple offers on a home screen:
 - **small**: the anchor day, and nothing else, ever
 - **medium**: two columns of one continuous flow: the anchor day plus what comes after it
 
-These are the default presentation for small squares and wide cards. A large, near-square
-box automatically uses **Single Column**, keeping the configured day window in one column.
+A box that is both wide and tall is drawn as medium too. With **Single Column** set to
+**Automatic**, a large, near-square box keeps the configured day window in one column.
 Its differences and overrides are specified in §4a; the default rules below apply unless
 that section overrides them.
 

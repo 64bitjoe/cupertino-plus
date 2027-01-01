@@ -49,10 +49,10 @@ for, one continuous flow poured through however many columns the footprint gives
 event is tinted with the colour of the calendar it came from, and anything due out of your
 to-do lists joins the same flow at its own time. Empty days simply do not appear.
 
-**Single Column** defaults to **Automatic**: a large, near-square card uses full date
-headings and start/end times stacked on the right. Locations use the second line, so an
-event never grows beyond two lines. **Always on** keeps this view at any size; **Off**
-keeps the usual layout even on a large card. The single-column view follows **Days shown**
+**Single Column** is **Off** by default, which keeps the usual layout even on a large card.
+**Automatic** switches a large, near-square card to full date headings and start/end times
+stacked on the right. Locations use the second line, so an event never grows beyond two
+lines. **Always on** keeps this view at any size. The single-column view follows **Days shown**
 even in a narrow card; drag it taller to see more days.
 
 Three options are folded into **Advanced**, and you can leave those alone too: **First day**,
@@ -552,7 +552,7 @@ being read from across a room.
 
 And every card but four takes `container` (**Background** in the editor) and defaults to
 `glass`, so a dashboard of them reads as one material out of the box. The four are the
-reminders, controls and complications cards, which draw your theme's card, and the clock, which
+reminders, controls and gauge grid cards, which draw your theme's card, and the clock, which
 is transparent unless `show_background: true`. The chips and tiles float
 on the dashboard; the calendar, battery, complication and weather cards draw the same
 translucent glass as a tile, as a panel with its inset intact. Set `container: card` on any of

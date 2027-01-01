@@ -165,8 +165,10 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
         padding: var(--cw-inset);
       }
 
-      /* Medium is one flow of content poured through two columns, not two lists. */
-      :host([cw-layout='medium']) .widget:not(.single) {
+      /* Medium is one flow of content poured through two columns, not two lists. The class is
+         the mode from layout.ts rather than cw-layout: core calls a tall box large, which
+         this card still draws as medium. */
+      .widget.medium {
         grid-template-columns: 1fr 1fr;
       }
 
@@ -866,7 +868,7 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
     // under a finger aimed at one row was the card claiming otherwise.
     return html`
       <ha-card class=${panelClass(this._config.container)}>
-        <div class=${singleColumn ? 'widget single' : 'widget'}>
+        <div class=${`widget ${mode}`}>
           <div class="column">
             <div class="date">
               ${

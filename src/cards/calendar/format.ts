@@ -13,7 +13,9 @@
  * carries as a flag.
  */
 
-import { dayNumber } from './datetime'
+import { cwLanguage, t } from '../../core/i18n'
+import { dayNumber, dayStart } from './datetime'
+import type { DayWindow } from './flow'
 
 export interface TimeToken {
   /** The digits, e.g. `6` or `6:15`. */
@@ -63,7 +65,7 @@ const relativeDay = (locale: string | undefined): Intl.RelativeTimeFormat => {
   return cached
 }
 
-const timeToken = (date: Date, ctx: FormatContext): TimeToken => {
+const timeToken = (date: Date, ctx: FormatContext, keepMinutes = false): TimeToken => {
   const { locale, timeZone, hour12 } = ctx
   const parts = formatter(
     `time|${locale}|${timeZone}|${hour12}`,
@@ -90,7 +92,7 @@ const timeToken = (date: Date, ctx: FormatContext): TimeToken => {
 
   // Dropping ":00" is a 12-hour-clock idiom; "17 – 18" would read as a range of
   // numbers, not of times, so a 24-hour clock keeps its minutes.
-  const text = hour12 && minute === '00' ? hour : `${hour}${separator}${minute}`
+  const text = hour12 && minute === '00' && !keepMinutes ? hour : `${hour}${separator}${minute}`
 
   return {
     text,
@@ -103,19 +105,25 @@ const timeToken = (date: Date, ctx: FormatContext): TimeToken => {
  * How an item's time reads on the card.
  *
  * All-day items print no time at all, and anything without a real duration (a
- * reminder, a zero-length event) prints a single time.
+ * reminder, a zero-length event) prints a single time. Stacked endpoints each keep
+ * their minutes and period, since sharing either across lines makes them ambiguous.
  */
 export const itemTime = (
   item: { start: Date; end?: Date; allDay?: boolean },
   ctx: FormatContext,
+  presentation: 'inline' | 'stacked' = 'inline',
 ): ItemTime => {
+  // Separate lines must each name their half of the day; sharing PM only reads as a
+  // range while both times sit together. The reference also keeps whole-hour minutes.
+  const stacked = presentation === 'stacked'
   if (item.allDay) return { kind: 'none' }
   if (!item.end || item.end.getTime() <= item.start.getTime()) {
-    return { kind: 'point', at: timeToken(item.start, ctx) }
+    return { kind: 'point', at: timeToken(item.start, ctx, stacked) }
   }
 
-  const from = timeToken(item.start, ctx)
-  const to = timeToken(item.end, ctx)
+  const from = timeToken(item.start, ctx, stacked)
+  const to = timeToken(item.end, ctx, stacked)
+  if (stacked) return { kind: 'range', from, to }
 
   // `12 – 1PM`: one meridiem is enough while both ends share a half of the same day.
   // Across days it is not: `5 – 6PM` for a five-day trip would read as one hour.
@@ -134,18 +142,29 @@ export const itemTime = (
 /**
  * A section heading inside the flow: `TOMORROW`, else `SUNDAY, 26 JUL`.
  *
- * Never called for today: today's section is implicitly headed by the widget's own
- * date block.
+ * Never called for the anchor day, whose section is implicitly headed by the widget's own
+ * date block. That used to mean "never called for today", and it stopped meaning it when
+ * `day_offset` arrived: a card anchored on yesterday has today in the flow under it, and
+ * `TODAY` is what that section wants to be called.
+ *
+ * The relative words stop at one day either side. `numeric: 'auto'` is what produces them
+ * at all, and going wider would produce them unevenly: `format(2, 'day')` is `in 2 days`
+ * in English, a duration where a heading wants a date, and `übermorgen` in German, a word
+ * that is exactly right. Three days is the set every locale agrees on.
  */
 export const sectionHeading = (date: Date, today: Date, ctx: FormatContext): string => {
   const { locale, timeZone } = ctx
   const upper = (value: string): string => value.toLocaleUpperCase(locale)
 
-  if (dayNumber(date, timeZone) - dayNumber(today, timeZone) === 1) {
-    // Localised for free, and "tomorrow" rather than "in 1 day" thanks to `auto`.
-    return upper(relativeDay(locale).format(1, 'day'))
-  }
+  const away = dayNumber(date, timeZone) - dayNumber(today, timeZone)
+  if (Math.abs(away) <= 1) return upper(relativeDay(locale).format(away, 'day'))
 
+  return dateHeading(date, ctx)
+}
+
+/** A full date on one line, so a single column needs no separate day numeral. */
+export const dateHeading = (date: Date, ctx: FormatContext): string => {
+  const { locale, timeZone } = ctx
   const weekday = formatter(
     `weekday|${locale}|${timeZone}`,
     () => new Intl.DateTimeFormat(locale, { weekday: 'long', ...zone(timeZone) }),
@@ -157,34 +176,101 @@ export const sectionHeading = (date: Date, today: Date, ctx: FormatContext): str
     () => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', ...zone(timeZone) }),
   ).format(date)
 
-  return upper(`${weekday}, ${dayMonth}`)
+  return `${weekday}, ${dayMonth}`.toLocaleUpperCase(locale)
 }
+
+const eventPlural = new Intl.PluralRules(cwLanguage)
 
 /**
  * The tail indicator: `1 more event`, `2 more events`.
  *
- * English-only, like `No Events Today`: Home Assistant has no string for either and the
- * widget being copied says exactly this. Kept in one place because one open question ends
- * here: whether a tail of nothing but reminders should read `2 more items`. It is always
- * `events`, uglier though that is when everything hidden is a to-do.
+ * A tail of reminders also uses the event count, since both kinds share the same flow.
  *
  * What the number means is settled and lives in `addMoreRow`: the rest of the one day the
  * row is drawn inside, never the rest of the loaded window.
  */
-export const moreLabel = (count: number): string =>
-  `${count} more ${count === 1 ? 'event' : 'events'}`
+export const moreLabel = (count: number): string => {
+  const category = eventPlural.select(count)
+  const form = category === 'zero' || category === 'two' ? 'other' : category
+  return t(`calendar.more.${form}`, { count })
+}
 
-/** The always-present date block in the widget's top-left corner. */
-export const widgetDate = (today: Date, ctx: FormatContext): { weekday: string; day: string } => {
+/**
+ * The line a day with nothing on it shows instead of a flow.
+ *
+ * The empty line follows the anchor day, which can differ from today.
+ *
+ * `done` only ever arrives true for today, and the distinction is only ever worth drawing
+ * there: yesterday is finished by definition, so `No More Events Yesterday` would be
+ * saying nothing. Anything further out than a day either way gets the bare line, the date
+ * block above it having already named the day better than a relative word could.
+ */
+export const emptyLabel = (offsetFromToday: number, done: boolean): string => {
+  if (offsetFromToday === 0) return done ? t('calendar.noMoreToday') : t('calendar.emptyToday')
+  if (offsetFromToday === 1) return t('calendar.emptyTomorrow')
+  if (offsetFromToday === -1) return t('calendar.emptyYesterday')
+  return t('calendar.empty')
+}
+
+/**
+ * The day an offset lands on, named: `tomorrow`, or `Mon, 10 Aug` once the words run out.
+ *
+ * The same three relative words `sectionHeading` uses, and for the same reason, in lower
+ * case because this one is read inside a sentence rather than as a heading.
+ */
+const dayPhrase = (offsetFromToday: number, now: Date, ctx: FormatContext): string => {
+  const { locale, timeZone } = ctx
+  if (Math.abs(offsetFromToday) <= 1) return relativeDay(locale).format(offsetFromToday, 'day')
+
+  return formatter(
+    `shortdate|${locale}|${timeZone}`,
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        ...zone(timeZone),
+      }),
+  ).format(dayStart(dayNumber(now, timeZone) + offsetFromToday, timeZone))
+}
+
+/**
+ * What a window comes to, in a sentence: the editor's helper line under **Days shown**.
+ *
+ * The two numbers are exact and say nothing; this is what makes them legible. `1` and `1`
+ * is a card about tomorrow, and a user who has just typed them should be able to read that
+ * back without doing the arithmetic in their head, which is the whole reason the pair is
+ * two plain numbers rather than a dropdown of presets: the presets would have to stop
+ * somewhere, and a sentence does not.
+
+ */
+export const windowSummary = (window: DayWindow, now: Date, ctx: FormatContext): string => {
+  const { offsetDays, spanDays } = window
+  const day = dayPhrase(offsetDays, now, ctx)
+  const first = day.charAt(0).toLocaleUpperCase(ctx.locale) + day.slice(1)
+
+  if (spanDays <= 1) return t('calendar.windowDay', { first })
+  if (spanDays === 2) return t('calendar.windowTwo', { first })
+  return t('calendar.windowMany', { first, count: spanDays - 1 })
+}
+
+/**
+ * The always-present date block in the widget's top-left corner.
+ *
+ * Whatever day the card is anchored on rather than today, since those parted company when
+ * `day_offset` arrived: the block is the anchor day's heading (§3), which is why that day
+ * gets none of its own in the flow.
+ */
+export const widgetDate = (anchor: Date, ctx: FormatContext): { weekday: string; day: string } => {
   const { locale, timeZone } = ctx
   const weekday = formatter(
     `weekday|${locale}|${timeZone}`,
     () => new Intl.DateTimeFormat(locale, { weekday: 'long', ...zone(timeZone) }),
-  ).format(today)
+  ).format(anchor)
   const day = formatter(
     `day|${locale}|${timeZone}`,
     () => new Intl.DateTimeFormat(locale, { day: 'numeric', ...zone(timeZone) }),
-  ).format(today)
+  ).format(anchor)
 
   return { weekday: weekday.toLocaleUpperCase(locale), day }
 }

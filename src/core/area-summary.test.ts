@@ -267,7 +267,9 @@ describe('the room panel', () => {
 
   it('offers only the room’s own to leave out, and everything else to count', () => {
     const rows = roomRows({ area: 'kitchen' }, { hass })
-    const byName = Object.fromEntries(rows.map(row => [row.name, row.selector]))
+    const byName = Object.fromEntries(
+      rows.flatMap(row => ('selector' in row ? [[row.name, row.selector]] : [])),
+    )
     expect(byName.exclude).toEqual({ entity: { multiple: true, include_entities: ['light.a'] } })
     expect(byName.include).toEqual({ entity: { multiple: true, exclude_entities: ['light.a'] } })
     expect(byName.summary).toMatchObject({ select: { multiple: true, reorder: true } })
@@ -398,7 +400,7 @@ describe('the extras colour list', () => {
   it('labels the palette as every other colour list does', () => {
     const extras = roomRows({ area: 'kitchen' }).find(row => row.name === 'extras')
     const options = (
-      extras?.selector as {
+      (extras && 'selector' in extras ? extras.selector : undefined) as {
         object: { fields: { color: { selector: { select: { options: unknown[] } } } } }
       }
     ).object.fields.color.selector.select.options

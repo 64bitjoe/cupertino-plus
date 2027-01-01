@@ -1,8 +1,7 @@
 # Cupertino Plus
 
-Widget cards for [Home Assistant](https://www.home-assistant.io/) dashboards, styled like the
-ones on a phone's home screen: sensible defaults instead of a config to fill in, and a shape
-taken from the box you drag them into rather than from a size setting.
+Phone-style dashboard cards for Home Assistant 2026.7 or newer. Resize them in the
+dashboard’s **Layout** tab and the contents adapt to the space.
 
 **[Install](#install)** · **[The cards](#the-cards)** · **[Configuring](#configuring)** ·
 **[Development](docs/development.md)**
@@ -13,9 +12,10 @@ taken from the box you drag them into rather than from a size setting.
 
 > **A fork.** This is a fork of
 > [sabbaken/cupertino-widgets](https://github.com/sabbaken/cupertino-widgets) by
-> **Kirill Verenih**, who wrote the calendar and battery cards and everything they stand on.
-> The complication, weather, chips and tiles cards are the additions here. Same AGPL-3.0 licence, and
-> the original copyright notice travels with every build.
+> **Kirill Verenih**, who wrote the calendar, battery, reminders, controls, clock and complications
+> (plural) cards and everything they stand on. The complication, weather, chips, tiles, room
+> and live activity cards and the badge are the additions here. Same AGPL-3.0 licence, and the
+> original copyright notice travels with every build.
 
 It needs a current Home Assistant, **2026.7 or newer**: the cards track the latest frontend
 APIs rather than carrying compatibility shims.
@@ -40,7 +40,7 @@ Then install **Cupertino Plus** and reload your browser.
 
 ## The cards
 
-Eight of them, and a badge. Each one is in the card picker; none of them needs YAML.
+Twelve of them, and a badge. Each one is in the card picker; none of them needs YAML.
 
 ### The calendar
 
@@ -49,22 +49,87 @@ for, one continuous flow poured through however many columns the footprint gives
 event is tinted with the colour of the calendar it came from, and anything due out of your
 to-do lists joins the same flow at its own time. Empty days simply do not appear.
 
+**Single Column** is **Off** by default, which keeps the usual layout even on a large card.
+**Automatic** switches a large, near-square card to full date headings and start/end times
+stacked on the right. Locations use the second line, so an event never grows beyond two
+lines. **Always on** keeps this view at any size. The single-column view follows **Days shown**
+even in a narrow card; drag it taller to see more days.
+
+Three options are folded into **Advanced**, and you can leave those alone too: **First day**,
+**Days shown** and **Block list**. In **Block list**, enter words or phrases separated by
+commas, for example `lunch, school run`. Events and reminders whose titles contain any
+entry are hidden in this card only, ignoring case. Leave it empty to show everything.
+
 <p align="center">
-  <img src="docs/images/calendar-medium.png" width="420"
+  <img src="https://raw.githubusercontent.com/64bitjoe/cupertino-plus/main/docs/images/calendar-medium.png" width="420"
        alt="A medium calendar card: Friday 24, Design review and Lunch with Anna in the left column, Dentist and tomorrow's Market run in the right, then 2 more events">
 </p>
+
+```yaml
+type: custom:cupertino-plus-calendar
+entities: # optional; leave it out for every calendar
+  - calendar.work
+  - calendar.personal
+show_reminders: true # optional; false leaves your to-do lists out entirely
+todo_entities: # optional; leave it out for every to-do list
+  - todo.chores
+time_format: system # optional; system | 12 | 24
+single_column: false # optional; false (off) | auto | true (always on)
+day_offset: 0 # optional; 1 is tomorrow, -1 is yesterday
+days_to_show: 14 # optional; 1 pins the card to that one day
+blocklist: 'lunch, school run' # optional; hide matching titles in this card only
+scale: 100 # optional; 80–130, percent
+```
 
 Every decision it makes is written down in
 [`docs/calendar-widget-rules.md`](docs/calendar-widget-rules.md).
 
-### The complications
+| Option           | Default          | Meaning                                                          |
+| ---------------- | ---------------- | ---------------------------------------------------------------- |
+| `entities`       | every calendar   | Which `calendar.*` entities to draw. Omit it rather than empty.  |
+| `show_reminders` | `true`           | Whether reminders are drawn. `false` reads no to-do list at all. |
+| `todo_entities`  | every to-do list | Which `todo.*` entities to read. Omit it rather than empty.      |
+| `time_format`    | `system`         | `system` follows your profile; `12` or `24` overrides it.        |
+| `single_column`  | `false`          | `auto` uses one column in a large square; `true` always does.    |
+| `day_offset`     | `0`              | Which day the card starts on, counted from today. −31 to 31.     |
+| `days_to_show`   | `14`             | How many days it covers, counting the first. 1 to 31.            |
+| `blocklist`      | empty            | Comma-separated title fragments to hide, ignoring case.          |
+| `scale`          | `100`            | Percent. Draws the whole widget larger or smaller. 80–130.       |
+
+`12`, `24`, `scale`, `day_offset` and `days_to_show` are read whether or not you quote them.
+
+**On the day the card is about.** `day_offset` moves the whole card, not just the list:
+the date in the corner is the day it starts on, that day is the one drawn without a
+heading, and a quiet day says `No Events Tomorrow` rather than `No Events Today`. So a
+card for tomorrow is
+
+```yaml
+type: custom:cupertino-plus-calendar
+day_offset: 1
+days_to_show: 1
+```
+
+and the same with `-1` is yesterday. A day already behind you is drawn in full, meetings
+and all, where today only ever shows what is still ahead of you: a finished day with
+nothing on it would be no card at all. In the small square, `days_to_show` is ignored and
+one day is drawn, which is what that size has always done.
+
+Colours come from the colour set on each calendar in Home Assistant's entity settings, and
+otherwise from this library's own palette, dealt in the same order Home Assistant's own
+calendar panel deals its own, so a calendar keeps the colour you have got used to. A to-do
+list has no colour of Home Assistant's own to take, so its circle comes from the **Colour**
+you set on the reminders card, and from that palette by the position of the list if you have
+set none. Every calendar and every list is subscribed to rather than polled, so the card
+follows Home Assistant as events and items change, a colour among them.
+
+### The complication
 
 Any entity, drawn the way a watch face draws one. Point it at one entity or several, pick a
 style, and it works out the rest: the name, the icon, the unit, the colour, and whether there
 is a range worth drawing an arc against.
 
 <p align="center">
-  <img src="docs/images/complication-medium.png" width="420"
+  <img src="https://raw.githubusercontent.com/64bitjoe/cupertino-plus/main/docs/images/complication-medium.png" width="420"
        alt="A medium complication card: four cells — a temperature showing an icon and 21.4°C with no ring, then humidity, water tank and phone battery as coloured rings">
 </p>
 
@@ -107,7 +172,7 @@ bolt on whatever is charging. Point it at the battery sensors you care about and
 how many rings across, whether there is room for the percentages, and how big to draw them.
 
 <p align="center">
-  <img src="docs/images/battery-medium.png" width="420"
+  <img src="https://raw.githubusercontent.com/64bitjoe/cupertino-plus/main/docs/images/battery-medium.png" width="420"
        alt="A medium battery card: four green rings with a phone at 72%, a watch at 41% charging, earbuds at 8% and a tablet at 100% charging">
 </p>
 
@@ -123,7 +188,7 @@ day under it, so a warm day sits visibly to the right of a cold one instead of e
 running the full width of its own row and telling you nothing next to its neighbours.
 
 <p align="center">
-  <img src="docs/images/weather-large.png" width="420"
+  <img src="https://raw.githubusercontent.com/64bitjoe/cupertino-plus/main/docs/images/weather-large.png" width="420"
        alt="A large weather card: Home reading 78°F and sunny, six hourly columns starting at Now, then seven daily rows each with a low, a coloured range bar and a high, Today's bar carrying a small dot at the live reading">
 </p>
 
@@ -148,7 +213,7 @@ reading — and whichever of those you pick, every chip in the card draws at the
 the row reads as one band rather than as a ragged line.
 
 <p align="center">
-  <img src="docs/images/chips-glass.png" width="420"
+  <img src="https://raw.githubusercontent.com/64bitjoe/cupertino-plus/main/docs/images/chips-glass.png" width="420"
        alt="A row of six glass chips on a light dashboard: 21.4°C, 41%, Locked, Not home, On, and a dimmed chip with a dash for a sensor that is not reporting">
 </p>
 
@@ -186,7 +251,7 @@ and a `break` still starts a new row. Like the chips, the card is exactly as tal
 tiles sit at the top of the taller box.
 
 <p align="center">
-  <img src="docs/images/tiles-glass.png" width="420"
+  <img src="https://raw.githubusercontent.com/64bitjoe/cupertino-plus/main/docs/images/tiles-glass.png" width="420"
        alt="A grid of glass tiles, each a coloured glyph over a name and a line of state">
 </p>
 
@@ -277,6 +342,160 @@ dashboard still says Done, checked against the recorder, so a Home Assistant res
 claims every appliance has just finished. The name, icon, phase line, supporting text, time
 left and whether an activity shows at all can each be a template.
 
+### The reminders
+
+A picker, a **Colour**, then **Scale**. Choose the to-do list and there is little else to
+answer: the name on the card, the number over it, the glyph on the badge and how many rows fit
+are all worked out from the list and the box.
+
+**Advanced → Block list** accepts words or phrases separated by commas, for example
+`lunch, school run`. Items whose titles contain any entry are hidden in this card only,
+ignoring case, and excluded from its count. Leave it empty to show everything. Each card
+keeps its own block list, so two cards showing the same list can show different items.
+
+```yaml
+type: custom:cupertino-plus-reminders
+entity: todo.shopping
+blocklist: 'lunch, school run' # optional; hide matching titles in this card only
+scale: 100 # optional; 80–130, percent
+```
+
+| Option      | Default | Meaning                                                    |
+| ----------- | ------- | ---------------------------------------------------------- |
+| `entity`    | none    | The `todo` list this card is about. One list per card.     |
+| `blocklist` | empty   | Comma-separated title fragments to hide, ignoring case.    |
+| `scale`     | `100`   | Percent. Draws the whole widget larger or smaller. 80–130. |
+
+**The colour is kept on the list, not on the card**, which is why it is missing from the YAML
+above. Home Assistant has no colour of its own for a to-do list, so this library stores yours
+against the entity, in the field a calendar's colour already lives in. That is what makes it
+worth having: two reminders cards over one list agree about it, the same list drawn among your
+events in the calendar card agrees with both, and setting it in one editor recolours the others
+without a reload. Leave it alone and a list is the reference's purple. Setting it needs an
+admin account, as saving a dashboard does.
+
+**One list per card, and that is the design.** The whole heading is a list's name over a count
+of that list's items, so a card over two lists would have to be told what to call itself and
+which of them a tap should open. Two lists are two cards. If what you want is several lists
+poured together by day, that is the calendar card, which draws to-do items with a due date
+alongside your events.
+
+**Nothing is filtered out.** Every item still to do is a row, dated or not, in the order the
+list is kept in. The card does not sort, because your list is already sorted the way you left
+it and the panel a tap opens will show it that way too.
+
+**No `+N more`.** The count over the name has already said how many things there are, so a card
+drawing three rows under a `9` has reported the six it could not fit; saying it twice would cost
+a row that could have held one of them.
+
+**A list that cannot be written to is read-only here too.** Its rows look the same, and none of
+them is a tap target, a tab stop or a checkbox to a screen reader. Home Assistant's own to-do
+card disables its checkboxes on the same flag rather than removing them, and for the same
+reason: a row that lost its circle would read as a different kind of row, where a control that
+answers a tap with a red toast is simply a control that does not work.
+
+### Cupertino Controls
+
+Add **Cupertino Controls** from the card picker to see recommendations from the whole home.
+Use **Add entity** to pin controls at the front. Drag their handles to set their order.
+**Recommend devices** fills the remaining visible slots with available
+lights, fans, switches (including plugs), climate controls and covers.
+
+Leave **Recommendation areas** empty for the whole home, or choose the areas to suggest
+controls from. The area filter applies to recommendations.
+
+Use **Layout** to size the card and **Scale** to resize its tiles. **Auto** chooses
+a format for the pinned controls based on how many fit and the width of the tiles.
+A card showing only recommendations starts with **Side by side** when those tiles fit.
+**Stacked** puts the icon above the text. Pinned controls
+are shown in order up to the card's capacity. **Columns** and **Rows** optionally set the
+density inside the card. Tiles stretch to fill their grid tracks with equal inner padding
+and spacing between tiles.
+
+Tap to toggle an entity that supports it. For other entities, a tap opens **More info**.
+Press and hold or use **Shift+Enter** to open **More info** directly.
+
+```yaml
+type: custom:cupertino-plus-controls
+entities:
+  - light.kitchen
+  - fan.bedroom
+  - switch.desk
+recommendation_areas:
+  - kitchen
+format: auto # auto, rectangle, or square
+show_name: true
+show_area: true
+```
+
+### Cupertino Clock
+
+Add **Cupertino Clock** in the card picker. The clock follows your Home Assistant profile's
+time format and time zone and has a transparent background by default. Set
+`show_background: true` to draw the card background or `show_date: false` to hide the date.
+Choose a weather entity to display the current condition as an icon, with the temperature
+when available. Add up to four complications below the time using the same settings as
+**Cupertino Gauge Grid**. On the clock, their default appearance is monochrome.
+Under **Advanced**, use **Time font** to choose System default, Rounded, Avenir Next, DIN Alternate, Futura
+or Monospace. You can also set a local family name in YAML. If that font is missing on a
+device, the clock uses its system font. **Tracking** sets the spacing in thousandths of an
+em and defaults to `-55`. **Font weight** defaults to `650`. In YAML these are `tracking`
+and `font_weight`. Use **Scale** to resize the card contents.
+
+```yaml
+type: custom:cupertino-plus-clock
+weather_entity: weather.home
+entities:
+  - sensor.phone_battery
+  - entity: weather.home
+    weather_metric: humidity
+  - entity: sun.sun
+    sun_event: sunset
+```
+
+### Cupertino Gauge Grid
+
+Add **Cupertino Gauge Grid** in the card picker to display several readings in one card. Set
+the footprint in the **Layout** tab and use **Scale** to adjust the contents. Each row
+can follow its entity's profile or use a ring, dial or disc of its own.
+
+```yaml
+type: custom:cupertino-plus-gauge-grid
+entities:
+  - entity: sensor.earbuds_battery
+    charging_entity: binary_sensor.earbuds_charging
+    show_percentage: true
+  - sensor.study_humidity
+  - weather.home
+  - entity: sun.sun
+    sun_event: sunrise
+    color_mode: monochrome
+```
+
+The editor also accepts a custom caption, icon, icon position, range and dial indicator
+for individual readings. Weather dials use today's forecast low and high when both
+are available and distinct. With no forecast range they use the configured temperature
+scale.
+Temperature defaults to −20–40 °C (−4–104 °F), and CO₂ defaults to 400–2500 ppm.
+Select **AQI (US EPA)** to use the US 0–500 scale and its colour categories. Auto-detected
+AQI reads the value without classifying it. [US EPA AQI categories](https://www.airnow.gov/aqi/aqi-basics/).
+
+A `weather.*` row defaults to temperature. Select **Weather reading** in the editor or
+set `weather_metric` to `humidity`, `uv_index` or `wind_bearing` to show another reading.
+The wind disc shows a compass abbreviation and the speed in km/h for convertible units.
+Availability follows the configured weather provider. Add the same weather entity
+more than once to show multiple readings together. Weather temperatures and forecast
+ends display whole numbers. Celsius sensors display one decimal and a degree symbol.
+
+**Appearance** offers **Gradient**, **Solid colour** and **Monochrome**. The dot
+indicates the reading in all three modes on dials with a palette.
+
+The temperature and humidity palettes are visual approximations. The AQI gradient
+uses colours sampled from a watch dial over the US 0–500 range. The UV gradient
+follows the published colour order. The CO₂ palette uses the card's own ppm range.
+[US EPA AQI](https://www.airnow.gov/aqi/aqi-basics/) and
+[WHO UV index colours](https://www.who.int/docs/default-source/inaugural-who-partners-forum/the-uv-index-sun-protection-table-notes-on-supplied-clipart.pdf?download=true).
+
 ### The badge
 
 One chip, as a Home Assistant badge: the same glass pill at the 36px height the frontend gives
@@ -310,7 +529,7 @@ footprint**, and the card re-lays itself out for whatever box you drag it into. 
 tiles cards are the exception that proves it: they default to Auto height, so their footprint is
 their content until you drag one.
 
-The nine types, if you do want to paste config:
+The thirteen types, if you do want to paste config:
 
 | Card          | Type                                  | Asks for                                      |
 | ------------- | ------------------------------------- | --------------------------------------------- |
@@ -322,20 +541,26 @@ The nine types, if you do want to paste config:
 | Tiles         | `custom:cupertino-plus-tiles`         | which shortcuts, and what each one opens      |
 | Room          | `custom:cupertino-plus-room`          | which room                                    |
 | Live Activity | `custom:cupertino-plus-live-activity` | which appliances, and their time-left sensors |
+| Reminders     | `custom:cupertino-plus-reminders`     | one to-do list                                |
+| Controls      | `custom:cupertino-plus-controls`      | nothing — it recommends devices               |
+| Clock         | `custom:cupertino-plus-clock`         | nothing; weather and readings are optional    |
+| Gauge Grid    | `custom:cupertino-plus-gauge-grid`    | entities to read together                     |
 | Badge         | `custom:cupertino-plus-badge`         | an entity or a template, as a view badge      |
 
 Every card also takes `scale`, a percentage of the size it was designed at, for dashboards
 being read from across a room.
 
-And every card takes `container` (**Background** in the editor), and every card defaults to
-`glass`, so a dashboard of them reads as one material out of the box. The chips and tiles float
+And every card but four takes `container` (**Background** in the editor) and defaults to
+`glass`, so a dashboard of them reads as one material out of the box. The four are the
+reminders, controls and gauge grid cards, which draw your theme's card, and the clock, which
+is transparent unless `show_background: true`. The chips and tiles float
 on the dashboard; the calendar, battery, complication and weather cards draw the same
 translucent glass as a tile, as a panel with its inset intact. Set `container: card` on any of
 them for your theme's own card instead, which is what the four panel cards drew by default up
 to v1.16.
 
 <p align="center">
-  <img src="docs/images/calendar-glass.png" width="420"
+  <img src="https://raw.githubusercontent.com/64bitjoe/cupertino-plus/main/docs/images/calendar-glass.png" width="420"
        alt="The calendar card drawn as translucent glass over a navy wallpaper: Friday the 24th, four events and a two-more-events line">
 </p>
 

@@ -55,7 +55,7 @@ describe('rowOverrideFields', () => {
   it('says what Same as the card currently means', () => {
     const [history] = rowOverrideFields({}, { ...card, sparkline: true })
     const labels =
-      history && 'select' in history.selector
+      history && 'selector' in history && 'select' in history.selector
         ? history.selector.select.options.map(option =>
             typeof option === 'string' ? option : option.label,
           )

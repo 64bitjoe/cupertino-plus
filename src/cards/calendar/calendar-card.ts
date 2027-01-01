@@ -1,3 +1,10 @@
+/**
+ * The calendar draws one measured flow in two presentations. The default pours it
+ * through columns; Single Column spends the date block's height on later days and
+ * puts both ends of an event beside its title and location rather than below them.
+ */
+
+import { cwBrowserLocale, t } from '../../core/i18n'
 import { mdiCalendarMonth } from '@mdi/js'
 import {
   css,
@@ -16,11 +23,12 @@ import { registerCard } from '../../core/register'
 import type { HomeAssistant, LovelaceCardEditor } from '../../core/types/ha'
 import { CALENDAR_EDITOR_TAG } from './calendar-card-editor'
 import { timePreferences, type TimeFormatOption } from '../../core/time-preferences'
+import { displayTimeZone } from './datetime'
 import { demoItems } from './demo-data'
-import { LOOKAHEAD_DAYS, buildFlow } from './flow'
-import { TIME_DASH, itemTime, moreLabel, widgetDate } from './format'
+import { buildFlow, dayWindow } from './flow'
+import { TIME_DASH, dateHeading, emptyLabel, itemTime, moreLabel, widgetDate } from './format'
 import type { FormatContext, ItemTime, TimeToken } from './format'
-import { geometryFor, packFlow, type LayoutColumn, type LayoutMode, type LayoutRow } from './layout'
+import { geometryFor, modeFor, packFlow, type LayoutColumn, type LayoutRow } from './layout'
 import { itemTarget, type CalendarItem } from './model'
 import { CalendarFeed, calendarsFor, subscriptionWindow } from './source'
 import { TodoFeed, remindersEnabled, todoListsFor } from './todo-source'
@@ -28,6 +36,8 @@ import { TodoFeed, remindersEnabled, todoListsFor } from './todo-source'
 export const CALENDAR_CARD_TAG = 'cupertino-plus-calendar'
 
 export interface CalendarCardConfig extends CupertinoCardConfig {
+  /** Auto follows the measured box; true forces one column. Absent means false. */
+  single_column?: boolean | 'auto'
   /** Calendar entities to show. Empty/absent means "every calendar", decided at render. */
   entities?: string[]
   /**
@@ -43,6 +53,8 @@ export interface CalendarCardConfig extends CupertinoCardConfig {
    * exactly as `entities` does for the calendars.
    */
   todo_entities?: string[]
+  /** Comma-separated title fragments hidden in this card only. See `core/blocklist.ts`. */
+  blocklist?: string
   /**
    * The clock this card prints times in, over the top of the Home Assistant profile.
    *
@@ -58,6 +70,26 @@ export interface CalendarCardConfig extends CupertinoCardConfig {
    */
   container?: CardContainer
   /**
+   * Which day the card starts on, counted from today: `1` is tomorrow, `-1` yesterday.
+   *
+   * The card is about today by default, and this is what lets it be about another day
+   * instead: three cards side by side, showing yesterday, today and tomorrow, is the
+   * arrangement it was asked for. The day this lands on is the **anchor day**, and it is
+   * the one the date block prints and the one that gets no heading in the flow.
+   *
+   * A day in the past is drawn whole rather than emptied by the clock: see `buildFlow`.
+   */
+  day_offset?: number
+  /**
+   * How many days the card covers, counting the anchor day. `1` pins it to that day alone.
+   *
+   * Named after Home Assistant's own calendar card, which calls the same quantity the same
+   * thing, rather than after the `day_offset` beside it: a user arriving from that card
+   * already knows this one. Absent means a fortnight, which is more than any footprint can
+   * draw, so leaving it alone is the same as not having it.
+   */
+  days_to_show?: number
+  /**
    * Which fixture from `demo-data.ts` to draw INSTEAD of the user's calendars.
    *
    * For the dev harness, and nothing else. Absent (which is what every dashboard has, in
@@ -67,18 +99,6 @@ export interface CalendarCardConfig extends CupertinoCardConfig {
    */
   demo_scenario?: string
 }
-
-/**
- * Not localised yet: Home Assistant has no string for either and the widget being copied
- * says exactly these. One place to change when a translation layer exists.
- *
- * Two of them, because "nothing left" and "nothing at all" are different days and a
- * widget that cannot tell them apart is one the user has to check the calendar behind.
- * `No Events Today` at seven in the evening, after a day of meetings, reads as data
- * missing rather than as a day finished.
- */
-const NO_EVENTS_TODAY = 'No Events Today'
-const NO_MORE_EVENTS_TODAY = 'No More Events Today'
 
 /**
  * How the MDI glyph is centred in the badge.
@@ -145,9 +165,56 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
         padding: var(--cw-inset);
       }
 
-      /* Medium is one flow of content poured through two columns, not two lists. */
-      :host([cw-layout='medium']) .widget {
+      /* Medium is one flow of content poured through two columns, not two lists. The class is
+         the mode from layout.ts rather than cw-layout: core calls a tall box large, which
+         this card still draws as medium. */
+      .widget.medium {
         grid-template-columns: 1fr 1fr;
+      }
+
+      /* A presentation, not a footprint: the one flow uses the full width even when
+         Home Assistant hands the card a box wide enough for the default two columns. */
+      .single .date {
+        margin-bottom: calc(12px * var(--cw-scale));
+      }
+
+      .single .empty {
+        flex: none;
+        line-height: calc(20px * var(--cw-scale));
+        margin-bottom: calc(12px * var(--cw-scale));
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .single .heading {
+        padding-top: calc(8px * var(--cw-scale));
+      }
+
+      .single .row:not(.allday) {
+        /* Two lines plus the existing 14px padding still cost COMPACT_PX = 56.
+           Keeping that height without a location leaves both times on their own line. */
+        min-height: calc(42px * var(--cw-scale));
+      }
+
+      .single .body {
+        flex: 1;
+      }
+
+      .single .event .body {
+        justify-content: flex-start;
+      }
+
+      .single .event-times {
+        flex: none;
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .single .row.event .event-times .start {
+        line-height: calc(22px * var(--cw-scale));
+        color: var(--item-title);
       }
 
       .column {
@@ -327,14 +394,21 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
         background: var(--item-accent);
       }
 
-      /* A reminder is a thing you tick off, so it gets a tickable-looking circle. */
+      /* Centre the circle on the 22px title line, using its actual height because the
+         border rounds at fractional scales. Centring it on the whole row instead drops
+         it between the title and time whenever both are present. Border-box keeps the
+         heavier outline inside the same diameter rather than pushing the text along. */
       .bullet {
         flex: none;
-        align-self: center;
-        width: calc(13px * var(--cw-scale));
-        height: calc(13px * var(--cw-scale));
+        align-self: flex-start;
+        position: relative;
+        top: calc(11px * var(--cw-scale));
+        transform: translateY(-50%);
+        box-sizing: border-box;
+        width: calc(16px * var(--cw-scale));
+        height: calc(16px * var(--cw-scale));
         border-radius: 50%;
-        border: calc(1.5px * var(--cw-scale)) solid var(--item-accent);
+        border: calc(2px * var(--cw-scale)) solid var(--item-accent);
       }
 
       .body {
@@ -520,7 +594,7 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
    */
   protected override watchedEntities(): string[] {
     const calendars = calendarsFor(this._config?.entities, this.hass)
-    if (!remindersEnabled(this._config?.show_reminders)) return calendars
+    if (!remindersEnabled(this._config?.show_reminders)) return [...calendars]
     return [...calendars, ...todoListsFor(this._config?.todo_entities, this.hass)]
   }
 
@@ -540,7 +614,10 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
       this._feed.reconcile(
         hass,
         calendarsFor(this._config?.entities, hass),
-        subscriptionWindow(this._now, LOOKAHEAD_DAYS),
+        // The configured window, not the drawn one: the small size narrows itself to a
+        // single day at render, and re-subscribing every time a card was dragged across
+        // the threshold would spend a round trip on data it already had.
+        subscriptionWindow(this._now, dayWindow(this._config)),
         this._timeZone,
       ),
       this._reconcileTodos(hass),
@@ -551,20 +628,16 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
    * The to-do half, which has one question in front of it the calendars do not.
    *
    * Switched off means not subscribed at all rather than subscribed and filtered: the
-   * cheapest way to draw no reminders is to not ask Home Assistant for them, and `stop`
-   * is what takes the rows already on screen away with it.
+   * cheapest way to draw no reminders is to not ask Home Assistant for them. It is a
+   * reconcile onto no lists rather than a `stop`, because deselecting every list is what
+   * takes the rows already on screen away with it, and `stop` keeps them for a card that is
+   * only being moved.
    */
   private async _reconcileTodos(hass: HomeAssistant): Promise<void> {
-    if (!remindersEnabled(this._config?.show_reminders)) {
-      this._todos.stop()
-      return
-    }
-
-    await this._todos.reconcile(
-      hass,
-      todoListsFor(this._config?.todo_entities, hass),
-      this._timeZone,
-    )
+    const lists = remindersEnabled(this._config?.show_reminders)
+      ? todoListsFor(this._config?.todo_entities, hass)
+      : []
+    await this._todos.reconcile(hass, lists, this._timeZone)
   }
 
   /** Wakes on the minute rather than every 60s, so the card and the clock agree. */
@@ -579,14 +652,9 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
     }, untilNextMinute + 100)
   }
 
-  /**
-   * The zone the user reads the dashboard in.
-   *
-   * Home Assistant lets a profile follow the server's timezone instead of the
-   * browser's, and "is that tomorrow" is a different question in each.
-   */
+  /** The zone the user reads the dashboard in; see `displayTimeZone`. */
   private get _timeZone(): string | undefined {
-    return this.hass?.locale?.time_zone === 'server' ? this.hass.config?.time_zone : undefined
+    return displayTimeZone(this.hass)
   }
 
   private _renderToken(token: TimeToken): TemplateResult {
@@ -617,6 +685,7 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
    * through it; a `preview` guard of our own would be dead code claiming otherwise.
    */
   private _open(item: CalendarItem): void {
+    if (this.inCardPicker) return
     const target = itemTarget(item)
     if (!this.hass?.panels?.[target.panel]) return
     cwNavigate(target.path)
@@ -636,7 +705,12 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
    * a widget-sized card holds several rows, and one press effect over all of them said the
    * card was one thing to press when it is a list of them.
    */
-  private _renderItem(item: CalendarItem, expanded: boolean, ctx: FormatContext): TemplateResult {
+  private _renderItem(
+    item: CalendarItem,
+    expanded: boolean,
+    ctx: FormatContext,
+    singleColumn: boolean,
+  ): TemplateResult {
     const mark =
       item.kind === 'reminder'
         ? html`<div class="bullet"></div>`
@@ -644,7 +718,8 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
           ? ALL_DAY_BADGE
           : html`<div class="rail"></div>`
 
-    const time = itemTime(item, ctx)
+    const time = itemTime(item, ctx, singleColumn ? 'stacked' : 'inline')
+    const sideTime = singleColumn && item.kind === 'event'
 
     // Built rather than interpolated: `allday` is conditional, and a ternary inside the
     // attribute has to carry the separating space with it, which is a space nothing in the
@@ -674,25 +749,41 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
                 <div class="body">
                   <div class="title cw-truncate">${item.title}</div>
                   ${
-                    expanded && item.location
+                    (expanded || singleColumn) && item.location && item.kind === 'event'
                       ? html`<div class="location cw-truncate">${item.location}</div>`
                       : nothing
                   }
                   ${
                     // Not an empty div when there is no time: the row is priced in pixels,
                     // and a line box with nothing in it still costs one.
-                    time.kind === 'none'
+                    time.kind === 'none' || sideTime
                       ? nothing
                       : html`<div class="time cw-truncate">${this._renderTime(time)}</div>`
                   }
                 </div>
               `
         }
+        ${
+          sideTime && time.kind !== 'none'
+            ? html`
+                <div class="event-times">
+                  <div class="time start">
+                    ${this._renderToken(time.kind === 'range' ? time.from : time.at)}
+                  </div>
+                  ${
+                    time.kind === 'range'
+                      ? html`<div class="time end">${this._renderToken(time.to)}</div>`
+                      : nothing
+                  }
+                </div>
+              `
+            : nothing
+        }
       </div>
     `
   }
 
-  private _renderRow(row: LayoutRow, ctx: FormatContext): TemplateResult {
+  private _renderRow(row: LayoutRow, ctx: FormatContext, singleColumn: boolean): TemplateResult {
     if (row.node.type === 'header') {
       return html`<div class="heading cw-truncate">${row.node.text}</div>`
     }
@@ -709,61 +800,91 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
       `
     }
 
-    return this._renderItem(row.node.item, row.expanded, ctx)
+    return this._renderItem(row.node.item, row.expanded, ctx, singleColumn)
   }
 
   private _renderColumn(
     column: LayoutColumn | undefined,
     ctx: FormatContext,
+    singleColumn = false,
   ): TemplateResult | typeof nothing {
     if (!column?.rows.length) return nothing
-    return html` <div class="flow">${column.rows.map(row => this._renderRow(row, ctx))}</div> `
+    return html`
+      <div class="flow">${column.rows.map(row => this._renderRow(row, ctx, singleColumn))}</div>
+    `
   }
 
   protected override render(): TemplateResult | typeof nothing {
     if (!this._config) return nothing
 
     const now = this._now
-    const { locale, hour12 } = timePreferences(this.hass?.locale, this._config.time_format)
-    const ctx: FormatContext = { locale, timeZone: this._timeZone, hour12 }
+    const { locale: profileLocale, hour12 } = timePreferences(
+      this.hass?.locale,
+      this._config.time_format,
+    )
+    const locale = cwBrowserLocale ?? profileLocale
+    const ctx: FormatContext = {
+      locale,
+      timeZone: this.inCardPicker ? undefined : this._timeZone,
+      hour12,
+    }
 
-    // The calendar still has two shapes, not three: `large` is a `medium` grown downwards
-    // rather than a column count of its own (see `core/size.ts`), and `geometryFor` already
-    // answers a taller box on `this.boxHeight` alone. Folding it into `medium` here is that
-    // fact stated once rather than a third case threaded through this card's own layout for
-    // no drawing that would differ from what `medium` already does with the extra height.
-    const mode: LayoutMode = this.cwLayout === 'small' ? 'small' : 'medium'
-    const fixtures = this._fixtures
+    const mode = modeFor(
+      { width: this.boxWidth, height: this.boxHeight },
+      this.scaleFactor,
+      this._config.single_column,
+    )
+    const singleColumn = mode === 'single'
+    const fixtures = this.inCardPicker ? 'all-day-busy' : this._fixtures
     // One pile, and `buildFlow` sorts it: events and reminders share a stream rather than
     // being drawn in sections of their own (§2). The fixtures already hold both.
     const items =
       fixtures === undefined ? [...this._items, ...this._reminders] : demoItems(fixtures, now)
 
-    // Small is today and nothing else, however busy tomorrow looks.
-    const flow = buildFlow(items, { now, ctx, todayOnly: mode === 'small' })
+    const window = dayWindow(this._config)
+    // Small is the anchor day and nothing else, however busy the next one looks: a
+    // four-row column that spent one of them on a heading would be showing one day badly
+    // rather than two days at all.
+    const flow = buildFlow(items, {
+      now,
+      ctx,
+      offsetDays: window.offsetDays,
+      spanDays: mode === 'small' ? 1 : window.spanDays,
+      blocklist: this._config.blocklist,
+      singleColumn,
+    })
     // The scale goes in as a factor, not as scaled constants: `layout.ts` prices rows in
     // design units and divides the box it was handed, so the budget shrinks as the type
     // grows without either side restating the other's numbers.
-    const { budgets } = geometryFor(mode, this.boxHeight, flow.todayEmpty, this.scaleFactor)
+    const { budgets } = geometryFor(mode, this.boxHeight, flow.anchorEmpty, this.scaleFactor)
     const columns = packFlow(flow.nodes, budgets, mode)
-    const date = widgetDate(now, ctx)
-    const emptyLabel = flow.todayDone ? NO_MORE_EVENTS_TODAY : NO_EVENTS_TODAY
+    // The anchor day, which is today until `day_offset` says otherwise. The block is that
+    // day's heading, which is why the flow gives it none of its own.
+    const date = widgetDate(flow.anchor, ctx)
+    const empty = emptyLabel(window.offsetDays, flow.anchorDone)
 
     // `ha-card` carries no `cw-pressable`: the rows do, one at a time. A widget holding a
     // list of things to open is not itself one thing to open, and the whole surface dipping
     // under a finger aimed at one row was the card claiming otherwise.
     return html`
-      <ha-card class=${panelClass(this._config?.container)}>
-        <div class="widget">
+      <ha-card class=${panelClass(this._config.container)}>
+        <div class=${`widget ${mode}`}>
           <div class="column">
             <div class="date">
-              <div class="weekday">${date.weekday}</div>
-              <div class="day">${date.day}</div>
+              ${
+                singleColumn
+                  ? html`<div class="weekday cw-truncate">${dateHeading(flow.anchor, ctx)}</div>`
+                  : html`
+                      <div class="weekday">${date.weekday}</div>
+                      <div class="day">${date.day}</div>
+                    `
+              }
             </div>
+            ${flow.anchorEmpty ? html`<div class="empty">${empty}</div>` : nothing}
             ${
-              flow.todayEmpty
-                ? html`<div class="empty">${emptyLabel}</div>`
-                : this._renderColumn(columns[0], ctx)
+              singleColumn || !flow.anchorEmpty
+                ? this._renderColumn(columns[0], ctx, singleColumn)
+                : nothing
             }
           </div>
           ${
@@ -778,8 +899,8 @@ class CupertinoCalendarCard extends CupertinoCard<CalendarCardConfig> {
 }
 
 registerCard(CALENDAR_CARD_TAG, CupertinoCalendarCard, {
-  name: 'Cupertino Calendar',
-  description: 'A Cupertino-style calendar widget for your dashboard.',
+  name: t('calendar.name'),
+  description: t('calendar.description'),
 })
 
 export { CupertinoCalendarCard }

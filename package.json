@@ -11,9 +11,9 @@
   },
   "homepage": "https://github.com/64bitjoe/cupertino-plus",
   "bugs": "https://github.com/64bitjoe/cupertino-plus/issues",
-  "packageManager": "pnpm@10.11.0",
   "engines": {
-    "node": ">=22"
+    "node": "26.x",
+    "pnpm": "12.x"
   },
   "scripts": {
     "dev": "vite",
@@ -22,6 +22,7 @@
     "preview:site": "vite preview --mode site",
     "test": "vitest run",
     "shots": "node dev/screenshots.mjs",
+    "brand:icon": "node dev/brand-icon.mjs",
     "watch": "vite build --watch --mode development",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
@@ -34,15 +35,16 @@
   },
   "dependencies": {
     "@mdi/js": "^7.4.47",
-    "lit": "^3.3.3"
+    "lit": "^3.3.3",
+    "rosetta": "^1.1.0"
   },
   "devDependencies": {
-    "@types/node": "^26.1.1",
+    "@types/node": "^26.6.12",
     "magic-string": "0.30.21",
-    "playwright": "^1.62.0",
-    "prettier": "^3.9.6",
-    "typescript": "^7.0.2",
-    "vite": "^8.1.5",
-    "vitest": "^4.1.10"
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }

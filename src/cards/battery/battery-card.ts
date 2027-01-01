@@ -1,13 +1,15 @@
-import { css, html, nothing, svg, type CSSResultGroup, type TemplateResult } from 'lit'
+import { t } from '../../core/i18n'
+import { css, html, nothing, type CSSResultGroup, type TemplateResult } from 'lit'
 
 import { CupertinoCard, type CupertinoCardConfig } from '../../core/base-card'
 import { panelClass, type CardContainer } from '../../core/container'
 import { registerCard } from '../../core/register'
 import type { LovelaceCardEditor } from '../../core/types/ha'
+import { CHARGING_BADGE, chargingStyles } from '../../ui/complication/charging'
+import { complicationStyles, renderComplication } from '../../ui/complication/complication'
 import { BATTERY_EDITOR_TAG } from './battery-card-editor'
 import { gridFor, type BatteryView } from './layout'
 import { readDevices, watchedIds, type BatteryDevice, type BatteryDeviceConfig } from './model'
-import { RING_BOX, RING_CIRCUMFERENCE, RING_RADIUS, RING_STROKE, arcFor } from '../../core/ring'
 
 export const BATTERY_CARD_TAG = 'cupertino-plus-battery'
 
@@ -32,7 +34,7 @@ export interface BatteryCardConfig extends CupertinoCardConfig {
  * Not localised, like the rest of the library's own words: Home Assistant has no string
  * for it. The widget being copied says exactly this.
  */
-const NO_DEVICES = 'No Devices'
+const NO_DEVICES = t('battery.empty')
 
 /**
  * An em dash for a level that cannot be read, and it is doing a job the ring cannot.
@@ -44,69 +46,28 @@ const NO_DEVICES = 'No Devices'
 const LEVEL_DASH = '—'
 
 /**
- * The bolt, and the one glyph in this library that does not come from `@mdi/js`.
- *
- * It is Material's own `Bolt`: the path Material Symbols ships and `@mui/icons-material`
- * re-exports, on the same 24-unit grid as MDI, taken verbatim from that package's
- * `Bolt.js`. Apache-2.0, which is compatible with this repository's licence, and one path
- * string rather than a dependency: `@mui/icons-material` is a React package of some ten
- * megabytes and this is the whole of what we want from it.
- *
- * MDI's own bolts were the obvious first answer and are not this shape. `mdiFlash` and
- * `mdiLightningBolt` are both harder-edged, with a flat top and a straight leading edge;
- * Material's tapers and kinks, which is what makes it read as a charging mark next to a
- * round gauge rather than as a hazard sign. Everything else about how it is drawn (inlined
- * rather than handed to `<ha-icon>`, so nothing waits on the icon registry) is the same
- * arrangement as the calendar's all-day badge.
- */
-const BOLT_PATH =
-  'M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66s.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 ' +
-  '7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21'
-
-/**
- * How that bolt is centred in its badge.
- *
- * It inks x 7.1–17.5 and y 3–21, so its centre is (12.3, 12) rather than the grid's (12, 12):
- * the glyph leans right, and centring it on the nominal middle leaves the badge visibly
- * lopsided. Its furthest corner is 10.4 units from that centre, and 0.95 brings it to 9.9
- * inside a disc of radius 12: a bolt that fills the badge without its tips touching the rim.
- */
-const BOLT = 'translate(12 12) scale(0.95) translate(-12.3 -12)'
-
-/**
- * The charging badge: a bolt on a disc of the card's own surface.
- *
- * The disc is what makes it work at all. The badge sits at twelve o'clock, which is where
- * the arc starts, so a green bolt laid straight on it is invisible at exactly the moment it
- * matters most: a device left on the charger overnight, at 100%, whose arc runs all the way
- * round. Punching the surface through first costs a notch out of the arc and buys a badge
- * that reads at every level. It is drawn over the arc rather than replacing part of it, so
- * the length of the arc still means what it means.
- */
-const CHARGING_BADGE = html`
-  <svg class="bolt" viewBox="0 0 24 24" aria-hidden="true">
-    <circle class="disc" cx="12" cy="12" r="12" fill="var(--cw-surface)" />
-    <path d=${BOLT_PATH} transform=${BOLT} fill="var(--cw-green)" />
-  </svg>
-`
-
-/**
  * The battery widget: a ring per device, and a percentage under each when they fit on one
  * row.
  *
- * The rules are in `layout.ts` (how many rings, how big, captioned or not), `ring.ts` (the
- * arc) and `model.ts` (what a Home Assistant state means). This class measures the box,
- * asks those three, and draws the answer. See `docs/battery-widget-rules.md`.
+ * The rules are in `layout.ts` (how many rings, how big, captioned or not), `ui/complication/` (the
+ * arc, which this card is the first consumer of) and `model.ts`
+ * (what a Home Assistant state means). This class measures the box, asks those three, and
+ * draws the answer. See `docs/battery-widget-rules.md`.
  */
 class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
   static override styles: CSSResultGroup = [
     CupertinoCard.styles,
+    // The gauge draws the ring, and its stylesheet lands in this card's shadow root rather
+    // than behind a shadow boundary of its own; `ui/complication/complication.ts` has the argument, and the
+    // `.cell.unknown` rule at the bottom of this sheet is what it buys.
+    complicationStyles,
+    chargingStyles,
     css`
       /* Every px in this stylesheet is a design unit multiplied by --cw-scale, and
          layout.ts holds the same numbers unscaled: it divides the measured box by the
-         factor instead. The one length that arrives already scaled is --cw-ring-size,
-         which the template sets from the grid: it is the only number the two halves share,
-         and it travels rather than being restated. */
+         factor instead. The one length that arrives already scaled is --cw-gauge-size,
+         which the template sets from the grid: it is the only number this card and the
+         gauge share, and it travels rather than being restated. */
       .widget {
         /* layout.ts prices the grid off these two and off the label's line box. Change one
            here and the arithmetic stops describing what gets drawn. */
@@ -147,83 +108,21 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
         flex-direction: column;
         align-items: center;
         gap: var(--cw-ring-label-gap);
-        width: var(--cw-ring-size);
+        width: var(--cw-gauge-size);
         min-width: max-content;
-      }
 
-      .ring {
-        position: relative;
-        flex: none;
-        width: var(--cw-ring-size);
-        height: var(--cw-ring-size);
-      }
+        /* **The ring is always green.** Not amber at 20 and not red at 5, and this is the
+           design being copied rather than an omission: the level is read off the length of
+           the arc, which is a quantity, and a colour that changed underneath it would be a
+           second, coarser reading of the same number: one that says "low" at 19% and "fine"
+           at 21% when the arc has already said 19 and 21. A widget of six devices in three
+           colours also stops being a glance and becomes a thing to interpret. The traffic
+           light belongs on the notification that fires at 20%, where it is about what to do
+           rather than about what is. §7 of the card's rules is the same argument at length.
 
-      .gauge {
-        display: block;
-        width: 100%;
-        height: 100%;
-      }
-
-      .track {
-        fill: none;
-        stroke: var(--cw-track);
-      }
-
-      /* Always green, at every level. ring.ts has the argument. */
-      .arc {
-        fill: none;
-        stroke: var(--cw-green);
-        stroke-linecap: round;
-      }
-
-      /* Centred in the ring at 45% of it, which is the reference's 28 of 62. Sized through
-         --mdc-icon-size because that is the only handle ha-icon offers; it defaults to
-         24px, so a card that forgot this would draw every icon the same size whatever the
-         ring did. */
-      .glyph {
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        --mdc-icon-size: calc(var(--cw-ring-size) * 0.45);
-        color: var(--cw-label);
-      }
-
-      .bolt {
-        --cw-bolt-size: calc(var(--cw-ring-size) * 0.34);
-        position: absolute;
-        left: 50%;
-        /* Centred on the stroke's centreline, which is RING_STROKE / 2 / RING_BOX of the
-           diameter down from the top (see ring.ts). Straddling it that way leaves about an
-           eighth of the ring's width standing above the box, which the card's inset absorbs. */
-        top: calc(var(--cw-ring-size) * 0.05);
-        width: var(--cw-bolt-size);
-        height: var(--cw-bolt-size);
-        transform: translate(-50%, -50%);
-      }
-
-      /* On glass the disc cannot be the card's surface, because there is no opaque surface to
-         match: rendered that way it was a dark coin of the theme's card colour sitting on the
-         translucent panel. So glass punches the notch out of the gauge itself, with a mask the
-         disc's exact size and position (0.34 of the ring wide, so a radius of 0.17, centred
-         0.05 down), and the disc paints nothing: the arc still stops short of the bolt, which
-         is the whole job, and what shows through the notch is the glass. */
-      .cw-glass .ring.charging .gauge {
-        --cw-notch: calc(var(--cw-ring-size) * 0.17);
-        -webkit-mask-image: radial-gradient(
-          circle var(--cw-notch) at 50% calc(var(--cw-ring-size) * 0.05),
-          transparent calc(var(--cw-notch) - 0.5px),
-          #000 var(--cw-notch)
-        );
-        mask-image: radial-gradient(
-          circle var(--cw-notch) at 50% calc(var(--cw-ring-size) * 0.05),
-          transparent calc(var(--cw-notch) - 0.5px),
-          #000 var(--cw-notch)
-        );
-      }
-
-      .cw-glass .bolt .disc {
-        fill: none;
+           It is declared here rather than in the gauge because it is this card's decision:
+           the gauge draws in one colour at every value and has no opinion on which. */
+        --cw-gauge-mark: var(--cw-green);
       }
 
       /* 22px semibold, and it does not shrink for a three-digit reading, which is why
@@ -238,8 +137,9 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
       }
 
       /* A device that is not reporting: the icon and the dash both step back, so the ring
-         reads as "nothing to say" rather than as "empty". */
-      .cell.unknown .glyph {
+         reads as "nothing to say" rather than as "empty". Reaching into the gauge's own
+         class, which is the whole point of it not having a shadow root of its own. */
+      .cell.unknown .cw-gauge-glyph {
         opacity: 0.4;
       }
 
@@ -296,6 +196,7 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
    * card that opens the wrong thing five times out of six.
    */
   private _openMoreInfo(entityId: string): void {
+    if (this.inCardPicker) return
     this.dispatchEvent(
       new CustomEvent('hass-more-info', {
         detail: { entityId },
@@ -306,50 +207,22 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
   }
 
   /**
-   * The gauge, and two things about it that are easy to get wrong.
+   * The ring, which is a gauge drawn the way a battery wants one.
    *
-   * The group is turned −90° because an SVG circle starts at three o'clock; from there the
-   * dash runs clockwise, which is the direction the reference fills in.
-   *
-   * The arc uses lit's **`svg`** tag rather than `html`, and that is not a nicety. A nested
-   * lit template is parsed on its own, so an `html` one creates this circle in the HTML
-   * namespace: it lands in the DOM with every attribute set and every *presentation*
-   * attribute ignored: `stroke-width` reads back as 1px, `stroke-dasharray` as `none`, and
-   * the card draws a bare track at every level, with nothing anywhere to say why.
+   * A full turn from twelve o'clock rather than the notched dial the shared component
+   * defaults to, an arc rather than a dot, and a level that is already a percentage, so the
+   * scale is the one the gauge assumes and is not passed. Everything else that used to be
+   * here (the rotation, the dash, lit's `svg` tag and the reason for it) moved into
+   * `ui/complication/complication.ts` with the drawing itself.
    */
   private _renderRing(device: BatteryDevice): TemplateResult {
-    const arc = arcFor(device.level)
-    const centre = RING_BOX / 2
-
-    return html`
-      <div class="ring ${device.charging ? 'charging' : ''}">
-        <svg class="gauge" viewBox="0 0 ${RING_BOX} ${RING_BOX}" aria-hidden="true">
-          <g transform="rotate(-90 ${centre} ${centre})">
-            <circle
-              class="track"
-              cx=${centre}
-              cy=${centre}
-              r=${RING_RADIUS}
-              stroke-width=${RING_STROKE}
-            />
-            ${
-              arc > 0
-                ? svg`<circle
-                    class="arc"
-                    cx=${centre}
-                    cy=${centre}
-                    r=${RING_RADIUS}
-                    stroke-width=${RING_STROKE}
-                    stroke-dasharray=${`${arc} ${RING_CIRCUMFERENCE}`}
-                  />`
-                : nothing
-            }
-          </g>
-        </svg>
-        <ha-icon class="glyph" .icon=${device.icon}></ha-icon>
-        ${device.charging ? CHARGING_BADGE : nothing}
-      </div>
-    `
+    return renderComplication({
+      value: device.level,
+      form: 'ring',
+      mark: 'arc',
+      glyph: device.icon,
+      overlay: device.charging ? CHARGING_BADGE : nothing,
+    })
   }
 
   /**
@@ -369,7 +242,7 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
         role="button"
         tabindex="0"
         title=${device.name}
-        aria-label=${`${device.name}: ${unknown ? 'unavailable' : reading}`}
+        aria-label=${`${device.name}: ${unknown ? t('battery.unavailable') : reading}`}
         @click=${() => this._openMoreInfo(device.id)}
         @keydown=${(event: KeyboardEvent) => {
           if (event.key !== 'Enter' && event.key !== ' ') return
@@ -388,7 +261,31 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
   protected override render(): TemplateResult | typeof nothing {
     if (!this._config) return nothing
 
-    const devices = readDevices(this.hass, this._config.entities)
+    const devices = this.inCardPicker
+      ? [
+          {
+            id: 'phone',
+            name: t('common.samplePhone'),
+            icon: 'mdi:cellphone',
+            level: 82,
+            charging: true,
+          },
+          {
+            id: 'watch',
+            name: t('battery.sampleWatch'),
+            icon: 'mdi:watch',
+            level: 64,
+            charging: false,
+          },
+          {
+            id: 'earbuds',
+            name: t('battery.sampleEarbuds'),
+            icon: 'mdi:earbuds',
+            level: 43,
+            charging: false,
+          },
+        ]
+      : readDevices(this.hass, this._config.entities)
 
     if (devices.length === 0) {
       return html`
@@ -419,7 +316,7 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
 
     return html`
       <ha-card class=${panelClass(this._config.container)}>
-        <div class="widget" style=${`--cw-ring-size: calc(${grid.ring}px * var(--cw-scale))`}>
+        <div class="widget" style=${`--cw-gauge-size: calc(${grid.ring}px * var(--cw-scale))`}>
           <div class="grid">
             ${rows.map(
               row => html`
@@ -436,8 +333,8 @@ class CupertinoBatteryCard extends CupertinoCard<BatteryCardConfig> {
 }
 
 registerCard(BATTERY_CARD_TAG, CupertinoBatteryCard, {
-  name: 'Cupertino Batteries',
-  description: 'A Cupertino-style battery widget for the devices you care about.',
+  name: t('battery.name'),
+  description: t('battery.description'),
 })
 
 export { CupertinoBatteryCard }

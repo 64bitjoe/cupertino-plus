@@ -30,6 +30,8 @@ import {
   mdiClockOutline,
   mdiDishwasher,
   mdiTimerOutline,
+  mdiAccountMultiple,
+  mdiBagSuitcase,
   mdiBattery,
   mdiBatteryUnknown,
   mdiBedOutline,
@@ -44,19 +46,22 @@ import {
   mdiFridgeOutline,
   mdiTelevision,
   mdiCellphone,
+  mdiClipboardList,
   mdiDoorbellVideo,
   mdiEye,
   mdiFlash,
   mdiGarage,
   mdiGauge,
   mdiHeadphones,
-  mdiHelpCircleOutline,
-  mdiLaptop,
+  mdiFan,
   mdiLightbulb,
+  mdiPowerPlug,
+  mdiHelpCircleOutline,
+  mdiHome,
+  mdiLaptop,
   mdiLock,
   mdiLockOpenVariant,
   mdiMotionSensor,
-  mdiFan,
   mdiPartyPopper,
   mdiRayVertex,
   mdiSnowflake,
@@ -65,12 +70,18 @@ import {
   mdiWashingMachine,
   mdiWaterPercent,
   mdiWatch,
+  mdiWeatherSunsetUp,
+  mdiWeatherSunsetDown,
+  mdiMoleculeCo2,
+  mdiWeatherSunny,
 } from '@mdi/js'
 
 import type {
   EntityFilter,
   EntitySelector,
+  HaFormExpandable,
   HaFormSchema,
+  HassEntity,
   HomeAssistant,
   NumberSelector,
   SelectOption,
@@ -210,6 +221,29 @@ const HA_FORM_CSS = `
     width: 100%;
     box-sizing: border-box;
   }
+
+  /* A group of rows: \`ha-form-expandable\`, which is an \`ha-expansion-panel\` there and a
+     \`<details>\` here. Same disclosure, none of the chrome. */
+  details {
+    margin: 0 0 16px;
+    padding: 12px;
+    border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+    border-radius: 8px;
+  }
+
+  summary {
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  details[open] summary {
+    padding-bottom: 12px;
+  }
+
+  details fieldset:last-of-type {
+    margin-bottom: 0;
+  }
 `
 
 /**
@@ -222,7 +256,7 @@ const HA_FORM_CSS = `
  * this file's own mock devices ever ask for.
  *
  * So: add an entry when `battery-devices.ts`, `complication-entities.ts`, `chip-fixtures.ts`
- * or `tile-fixtures.ts` grows one. A name with no entry draws the question mark rather than
+ * or `tile-fixtures.ts` grows one, or `reminders-lists.ts` for a to-do list's. A name with no entry draws the question mark rather than
  * nothing, on the same grounds as the `ha-form` stub's unsupported row: a silently blank icon
  * reads as a broken card, and the cards are what this page is for.
  *
@@ -230,13 +264,24 @@ const HA_FORM_CSS = `
  * card's six shipped screenshots came to show a question mark where a lock, a lightbulb and a
  * person belonged: the entries below were the only thing missing, and nothing but reading the
  * PNGs was ever going to say so.
+ *
+ * `mdi:clipboard-list` is not any fixture's: it is the reminders card's own fallback, and the
+ * one a visitor sees most, because Home Assistant resolves a to-do list's default glyph
+ * frontend-side and it therefore never reaches `attributes` for a fixture to carry.
  */
 const ICONS: Record<string, string> = {
+  'mdi:account-multiple': mdiAccountMultiple,
+  'mdi:bag-suitcase': mdiBagSuitcase,
   'mdi:battery': mdiBattery,
   'mdi:battery-unknown': mdiBatteryUnknown,
   'mdi:cellphone': mdiCellphone,
+  'mdi:clipboard-list': mdiClipboardList,
   'mdi:doorbell-video': mdiDoorbellVideo,
   'mdi:headphones': mdiHeadphones,
+  'mdi:fan': mdiFan,
+  'mdi:lightbulb': mdiLightbulb,
+  'mdi:power-plug': mdiPowerPlug,
+  'mdi:home': mdiHome,
   'mdi:laptop': mdiLaptop,
   'mdi:tablet': mdiTablet,
   'mdi:watch': mdiWatch,
@@ -282,8 +327,6 @@ const ICONS: Record<string, string> = {
   'mdi:lock': mdiLock,
   'mdi:lock-open-variant': mdiLockOpenVariant,
   'mdi:motion-sensor': mdiMotionSensor,
-  'mdi:fan': mdiFan,
-  'mdi:lightbulb': mdiLightbulb,
   'mdi:account': mdiAccount,
   // The tiles card's shortcuts set, each named in its config rather than resolved: the four
   // cards it reproduces chose their own glyphs.
@@ -303,6 +346,10 @@ const ICONS: Record<string, string> = {
   // A room's own icons in the tile fixtures (`extras`): the bins going out.
   'mdi:trash-can': mdiTrashCan,
   'mdi:shower': mdiShower,
+  'mdi:weather-sunset-up': mdiWeatherSunsetUp,
+  'mdi:weather-sunset-down': mdiWeatherSunsetDown,
+  'mdi:molecule-co2': mdiMoleculeCo2,
+  'mdi:weather-sunny': mdiWeatherSunny,
 }
 
 /**
@@ -374,6 +421,12 @@ class HaIconStub extends HTMLElement {
     svg.append(shape)
 
     this._root.replaceChildren(style, svg)
+  }
+}
+
+class HaStateIconStub extends HaIconStub {
+  public set stateObj(value: HassEntity) {
+    this.icon = value.attributes.icon ?? 'mdi:help-circle-outline'
   }
 }
 
@@ -929,7 +982,32 @@ class HaFormStub extends HTMLElement {
     if (focused) this._root.getElementById(focused)?.focus()
   }
 
+  private readonly _groups = new WeakMap<HaFormExpandable, HTMLDetailsElement>()
+
+  /**
+   * A group of rows behind a disclosure triangle, standing in for `ha-form-expandable`.
+   *
+   * The rows inside read and write the same flat data the ones outside do, which is the
+   * whole of what `flatten: true` means and the only part of the real one worth copying:
+   * the schema type only allows a flattened group, so there is no nesting to reproduce.
+   * Reuse the open state when the schema is stable so a value change keeps the disclosure
+   * open. A replacement schema supplies its own initial state.
+   */
+  private _renderGroup(node: HaFormExpandable): HTMLElement {
+    const group = document.createElement('details')
+    group.open = this._groups.get(node)?.open ?? node.expanded === true
+    this._groups.set(node, group)
+
+    const summary = document.createElement('summary')
+    summary.textContent = node.title ?? this._computeLabel?.(node, this._data) ?? node.name
+
+    group.append(summary, ...node.schema.map(child => this._renderRow(child)))
+    return group
+  }
+
   private _renderRow(node: HaFormSchema): HTMLElement {
+    if (!('selector' in node)) return this._renderGroup(node)
+
     const row = document.createElement('fieldset')
     const value = this._data[node.name]
 
@@ -954,7 +1032,7 @@ class HaFormStub extends HTMLElement {
       // `ha-entity-picker`/`ha-icon-picker`: a text box is the honest fallback, since the
       // value it reports (a plain string path) is identical either way.
       row.append(this._renderText(node.name, value, '/lovelace/0'))
-    } else if ('area' in node.selector) {
+    } else if ('area' in node.selector && !node.selector.area.multiple) {
       // The same honest fallback for `ha-area-picker`: it reports a plain area id.
       row.append(this._renderText(node.name, value, 'kitchen'))
     } else if ('assist_pipeline' in node.selector) {
@@ -963,6 +1041,22 @@ class HaFormStub extends HTMLElement {
       // JSON in a text box where Home Assistant draws a target picker or a YAML editor: what
       // matters here is that both report an object, never a string.
       row.append(this._renderJson(node.name, value))
+    } else if ('ui_color' in node.selector) {
+      row.append(this._renderColor(node.name, value))
+    } else if ('area' in node.selector) {
+      const select = document.createElement('select')
+      select.id = node.name
+      select.multiple = true
+      for (const [area, { name }] of Object.entries(this._hass?.areas ?? {})) {
+        select.add(new Option(name, area, false, Array.isArray(value) && value.includes(area)))
+      }
+      select.addEventListener('change', () =>
+        this._emit(
+          node.name,
+          Array.from(select.selectedOptions, option => option.value),
+        ),
+      )
+      row.append(select)
     } else if (node.selector.entity.multiple) {
       row.append(this._renderEntities(node, node.selector.entity))
     } else {
@@ -1030,8 +1124,36 @@ class HaFormStub extends HTMLElement {
   }
 
   /**
-   * A slider and its reading, which is the shape the real selector settles on too once it
-   * has been given a `min` and a `max`.
+   * A dropdown of colour tokens, standing in for Home Assistant's grid of swatches.
+   *
+   * A sample of the 25 rather than all of them: the stub exists to exercise the path an
+   * editor takes, and the path does not get more exercised by the twenty-sixth swatch. The
+   * two things copied exactly are the ones a card can get wrong. The value reported is the
+   * bare TOKEN (`"red"`), which is what the registry stores and what `registryColor` maps;
+   * and the empty row reports `"none"` rather than `''`, because that is the string
+   * `ha-color-picker` sends for its **No color** row and an editor has to read it as
+   * "cleared" rather than store it as a colour.
+   */
+  private _renderColor(name: string, value: unknown): HTMLElement {
+    const select = document.createElement('select')
+    select.id = `${name}-color`
+
+    const tokens = ['none', 'red', 'orange', 'yellow', 'green', 'blue', 'indigo', 'purple', 'pink']
+    for (const token of tokens) {
+      const option = document.createElement('option')
+      option.value = token
+      option.textContent = token === 'none' ? 'No colour' : token
+      option.selected = value === token || (token === 'none' && !value)
+      select.append(option)
+    }
+
+    select.addEventListener('change', () => this._emit(name, select.value))
+    return select
+  }
+
+  /**
+   * A slider with a reading, or a box when the schema asks for one explicitly.
+   * The box can be cleared to let the card choose a value again.
    *
    * The one thing worth copying exactly is the type of the value it reports: `ha-form`
    * hands back a **number**, and an editor that folded a string into the config would put
@@ -1042,6 +1164,21 @@ class HaFormStub extends HTMLElement {
     value: unknown,
     number: NumberSelector['number'],
   ): HTMLElement {
+    if (number.mode === 'box') {
+      const input = document.createElement('input')
+      input.type = 'number'
+      input.className = 'text'
+      input.id = name
+      input.min = String(number.min ?? '')
+      input.max = String(number.max ?? '')
+      input.step = String(number.step ?? 1)
+      input.value = typeof value === 'number' ? String(value) : ''
+      input.addEventListener('change', () =>
+        this._emit(name, input.value ? input.valueAsNumber : undefined),
+      )
+      return input
+    }
+
     const min = number.min ?? 0
     const max = number.max ?? 100
     const current = typeof value === 'number' ? value : min
@@ -1134,6 +1271,7 @@ class HaFormStub extends HTMLElement {
     list.className = 'options'
 
     const selected = Array.isArray(this._data[node.name]) ? (this._data[node.name] as string[]) : []
+    if (selector.reorder) return this._renderOrderedEntities(node.name, selected)
     const candidates = this._candidates(selector)
 
     for (const entityId of candidates) {
@@ -1169,6 +1307,67 @@ class HaFormStub extends HTMLElement {
       list.append(empty)
     }
 
+    return list
+  }
+
+  private _renderOrderedEntities(name: string, selected: readonly string[]): HTMLElement {
+    const list = document.createElement('div')
+    list.className = 'options'
+    let dragged: string | undefined
+
+    for (const id of selected) {
+      const row = document.createElement('div')
+      row.className = 'option'
+
+      const handle = document.createElement('span')
+      handle.textContent = '⠿'
+      handle.title = 'Drag to reorder'
+      handle.draggable = true
+      handle.style.cursor = 'grab'
+      handle.addEventListener('dragstart', event => {
+        dragged = id
+        event.dataTransfer?.setData('text/plain', id)
+      })
+      handle.addEventListener('dragend', () => {
+        dragged = undefined
+      })
+      row.addEventListener('dragover', event => {
+        if (dragged) event.preventDefault()
+      })
+      row.addEventListener('drop', event => {
+        if (!dragged || dragged === id) return
+        event.preventDefault()
+        const next = selected.filter(entity => entity !== dragged)
+        next.splice(selected.indexOf(id), 0, dragged)
+        dragged = undefined
+        this._emit(name, next)
+      })
+
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = '×'
+      remove.setAttribute('aria-label', `Remove ${this._name(id)}`)
+      remove.addEventListener('click', () =>
+        this._emit(
+          name,
+          selected.filter(entity => entity !== id),
+        ),
+      )
+      row.append(handle, this._name(id), remove)
+      list.append(row)
+    }
+
+    const picker = document.createElement('ha-entity-picker') as HaEntityPickerStub
+    picker.setAttribute('add-button', '')
+    picker.hass = this._hass
+    picker.addButtonLabel = 'Add entity'
+    picker.excludeEntities = selected
+    picker.addEventListener('value-changed', event => {
+      event.stopPropagation()
+      const id = (event as CustomEvent<{ value?: string }>).detail.value
+      if (id && !selected.includes(id)) this._emit(name, [...selected, id])
+    })
+    list.append(picker)
     return list
   }
 
@@ -1219,6 +1418,7 @@ export function defineHaStubs(): void {
     'ha-card': HaCardStub,
     'ha-form': HaFormStub,
     'ha-icon': HaIconStub,
+    'ha-state-icon': HaStateIconStub,
     'ha-svg-icon': HaSvgIconStub,
     'ha-icon-button': HaIconButtonStub,
     'ha-expansion-panel': HaExpansionPanelStub,
